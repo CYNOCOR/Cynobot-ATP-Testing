@@ -191,7 +191,7 @@ _VOICE = [
     # Close / exit the current game back to home/conversation.
     ("close", r"\b(close|exit|quit|leave|end|stop) (the |this |my |our )?(game|games|menu|quiz|puzzle|riddles?|word ?chain|cyno ?run)\b|\b(stop playing|close games|back to home)\b"),
     # Back to a game that was moved aside to answer a question.
-    ("resume", r"\b((go |get |bring (it )?|take me )?back to (the |my |our )?(game|riddles?|memory( match)?|puzzle|degree( quiz)?|word ?chain|(cyno|sino|saino) ?run(ner)?)|bring (it|the game) back|continue (the |my |our )?game|resume( the game)?|unpause|keep playing|carry on playing|let'?s continue)\b"),
+    ("resume", r"\b((go |get |bring (it )?|take me )?back to (the |my |our )?(game|riddles?|memory( match)?|puzzle|degree( quiz)?|word ?chain|(cyno|sino|saino) ?run(ner)?)|bring (it|the game) back|bring back (the |my |our )?game|continue (the |my |our )?game|resume( the game)?|unpause|keep playing|carry on playing|let'?s continue)\b"),
     ("wordchain", r"\bword\s?chain\b|\bword game\b"),
     ("degree", r"\b(find (my|your|a) degree|degree (quiz|match|finder|game)|which (degree|course|programme|program) (suits|fits|is (right|best) for)|what should i study)\b"),
     ("riddles", r"\b(riddles?|brain (puzzle|teaser|game)s?)\b"),
