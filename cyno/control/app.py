@@ -81,7 +81,7 @@ SETTINGS = {
 def _child_env() -> dict:
     env = dict(os.environ)
     # Cyno's settings come from .env (the server loads it); don't let stale shell values override it.
-    for key in [*SETTINGS, "GOOGLE_API_KEY"]:
+    for key in [*SETTINGS, "GOOGLE_API_KEY", "GOOGLE_API_KEYS"]:
         env.pop(key, None)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"  # loguru prints non-ASCII; Windows consoles default to cp1252
@@ -179,7 +179,7 @@ class Api:
             return {"error": f"{type(e).__name__}: {e}"}
 
     def _status(self):
-        from cyno import wake as wake_mod
+        from cyno import keys as keys_mod, wake as wake_mod
 
         state = self._get(f"{self._base()}/api/state")
         stats = self._get(f"{self._base()}/api/stats") if state else None
@@ -192,6 +192,10 @@ class Api:
                 "model": envfile.read().get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
                 "mic": {"rms": 0.0, "gate": wake_mod.load_settings()["mic_gate"], "passed": False, "source": "idle", "active": False},
             }
+        keys_info = self._get(f"{self._base()}/api/keys") if state else None
+        if keys_info is None:
+            keys_mod.reload_from_env()
+            keys_info = keys_mod.status_snapshot()
         env = envfile.read()
         mem = psutil.virtual_memory()
         return {
@@ -204,7 +208,8 @@ class Api:
             },
             "state": state,
             "stats": stats,
-            "gemini": {"reachable": self._gemini_ok, "key_set": bool(env.get("GOOGLE_API_KEY"))},
+            "gemini": {"reachable": self._gemini_ok, "key_set": bool(keys_info["total"])},
+            "keys": keys_info,
             "wake": wake_info,
             "system": {
                 "cpu": psutil.cpu_percent(None),
@@ -638,6 +643,82 @@ class Api:
             },
         }
 
+    # ---------- multi-key Gemini failover pool (live, no restart required) ----------
+
+    def _read_env_keys(self) -> list[str]:
+        env = envfile.read()
+        raw = []
+        if env.get("GOOGLE_API_KEY", "").strip():
+            raw.append(env["GOOGLE_API_KEY"].strip())
+        for part in re.split(r"[\s,;]+", env.get("GOOGLE_API_KEYS", "")):
+            if part.strip():
+                raw.append(part.strip())
+        seen, out = set(), []
+        for k in raw:
+            if k not in seen:
+                seen.add(k)
+                out.append(k)
+        return out
+
+    def _write_env_keys(self, key_list: list[str]):
+        primary = key_list[0] if key_list else ""
+        backups = ",".join(key_list[1:]) if len(key_list) > 1 else ""
+        envfile.write({"GOOGLE_API_KEY": primary, "GOOGLE_API_KEYS": backups})
+        try:
+            r = httpx.post(f"{self._base()}/api/keys/reload", timeout=2.0)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        from cyno import keys as keys_mod
+
+        keys_mod.reload_from_env()
+        return keys_mod.status_snapshot()
+
+    def get_keys(self):
+        live = self._get(f"{self._base()}/api/keys")
+        if live is not None:
+            return live
+        from cyno import keys as keys_mod
+
+        keys_mod.reload_from_env()
+        return keys_mod.status_snapshot()
+
+    def add_backup_key(self, raw_keys: str):
+        """Add one or more Gemini API keys (comma/newline separated) to the failover pool immediately."""
+        new_parts = [p.strip() for p in re.split(r"[\s,;]+", str(raw_keys or "")) if p.strip()]
+        if not new_parts:
+            return {"ok": False, "error": "Paste at least one Gemini API key."}
+        cur = self._read_env_keys()
+        added = 0
+        for k in new_parts:
+            if k not in cur:
+                cur.append(k)
+                added += 1
+        snap = self._write_env_keys(cur)
+        return {"ok": True, "added": added, "pool": snap}
+
+    def remove_api_key(self, index: int):
+        cur = self._read_env_keys()
+        idx = int(index)
+        if not (0 <= idx < len(cur)):
+            return {"ok": False, "error": "Key not found."}
+        cur.pop(idx)
+        snap = self._write_env_keys(cur)
+        return {"ok": True, "pool": snap}
+
+    def reset_api_keys(self):
+        try:
+            r = httpx.post(f"{self._base()}/api/keys/reset", timeout=2.0)
+            if r.status_code == 200:
+                return {"ok": True, "pool": r.json()}
+        except Exception:
+            pass
+        from cyno import keys as keys_mod
+
+        keys_mod.reset_cooldowns()
+        return {"ok": True, "pool": keys_mod.status_snapshot()}
+
     def save_settings(self, values: dict, api_key: str | None = None, clear_api_key: bool = False):
         updates = {k: str(values.get(k, "")).strip() for k in SETTINGS if k in values}
         if api_key:
@@ -645,6 +726,11 @@ class Api:
         elif clear_api_key:
             updates["GOOGLE_API_KEY"] = ""
         envfile.write(updates)
+        if api_key or clear_api_key:
+            try:
+                httpx.post(f"{self._base()}/api/keys/reload", timeout=1.5)
+            except Exception:
+                pass
         return {"ok": True, "restart_needed": self._owned_running() or bool(self._get(f"{self._base()}/api/state"))}
 
     # ---------- lifecycle ----------

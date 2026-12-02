@@ -516,8 +516,11 @@
       <div>
         <h2>Online · Gemini</h2>
         <div class="card group">
-          <div class="row"><div class="row-main"><div class="row-title">API key</div><div class="row-sub" id="keySub">Free from <a class="link" id="keyLink">aistudio.google.com/apikey</a></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">API key (Primary · Key #1)</div><div class="row-sub" id="keySub">Free from <a class="link" id="keyLink">aistudio.google.com/apikey</a></div></div>
             <div class="key-wrap"><input class="field" type="password" id="fKey" autocomplete="off" spellcheck="false" /><button class="btn" id="btnShowKey">Show</button></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">Backup API keys (auto-failover)</div><div class="row-sub" id="keyPoolSub">Add as many keys as you need. If one hits its free-tier quota, Cyno switches automatically — no restart needed.</div></div>
+            <div class="key-wrap"><input class="field" type="password" id="fBackupKey" placeholder="Paste backup key(s)" autocomplete="off" spellcheck="false" /><button class="btn primary" id="btnAddKey">Add</button><button class="btn" id="btnResetKeys" title="Clear quota cooldowns">Reset</button></div></div>
+          <div id="keyPoolList"></div>
           <div class="row"><div class="row-main"><div class="row-title">Voice</div></div><select class="field" data-key="GEMINI_VOICE"></select></div>
           <div class="row"><div class="row-main"><div class="row-title">Model</div><div class="row-sub">Leave empty for the default</div></div><input class="field" data-key="GEMINI_MODEL" placeholder="models/gemini-3.1-flash-live-preview" /></div>
           <div class="row"><div class="row-main"><div class="row-title">Languages</div><div class="row-sub">Add <code>si-LK</code> for Sinhala later</div></div><input class="field" data-key="CYNO_LANGUAGES" placeholder="en-US" /></div>
@@ -686,10 +689,14 @@ function render(s) {
   $('sayUser').classList.toggle('muted', !user);
   $('sayBot').textContent = (st && st.last_spoken_text) || '—';
 
-  const g = s.gemini;
+  const g = s.gemini, kp = s.keys || { total: 0, healthy: 0, keys: [], usage_today: {} };
+  const tok = (kp.usage_today && kp.usage_today.tokens) || 0;
+  const tokFmt = tok >= 1000 ? `${(tok / 1000).toFixed(1)}k tok today` : `${tok} tok today`;
+  const activeKeyNum = kp.active_index != null ? kp.active_index + 1 : 1;
   if (!g.key_set) setStatus($('sGemini'), false, 'No API key');
+  else if (kp.healthy === 0) setStatus($('sGemini'), false, `All ${kp.total} keys hit quota`);
   else if (g.reachable === false) setStatus($('sGemini'), false, 'Unreachable');
-  else if (g.reachable) setStatus($('sGemini'), true, 'Reachable');
+  else if (g.reachable) setStatus($('sGemini'), true, kp.total > 1 ? `Key ${activeKeyNum}/${kp.total} · ${tokFmt}` : `Reachable · ${tokFmt}`);
 
   $('sWakeSub').textContent = `“Hey Cynox” / “Hey Cynobot” · ${wk.model || 'tiny.en'}`;
   if (!wakeOn) setStatus($('sWake'), false, 'Off');
@@ -1136,7 +1143,56 @@ async function loadSettings() {
   });
   $('fKey').value = '';
   $('fKey').placeholder = settings.api_key.set ? `Saved key ${settings.api_key.hint}` : 'Paste your key';
+  loadKeyPool();
 }
+function renderKeyPool(pool) {
+  const box = $('keyPoolList');
+  if (!pool || !pool.keys || !pool.keys.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const u = pool.usage_today || {};
+  $('keyPoolSub').textContent = `${pool.healthy} of ${pool.total} keys ready · Today: ${u.sessions || 0} sessions, ${((u.tokens || 0) / 1000).toFixed(1)}k tokens` + (pool.switches_today ? ` · ${pool.switches_today} auto-switches` : '');
+  box.innerHTML = pool.keys.map((k) => {
+    const badge = k.status === 'active' ? 'Active'
+      : k.status === 'ready' ? 'Backup ready'
+      : k.status === 'exhausted' ? `Quota hit (${Math.ceil((k.cooldown_s || 0) / 60)}m)`
+      : 'Invalid key';
+    const ok = k.status === 'active' || k.status === 'ready';
+    return `<div class="row" style="border-top:1px solid var(--hair)">
+      <div class="row-main">
+        <div class="row-title">${esc(k.label)} <code>${esc(k.hint)}</code>${k.primary ? ' · Primary' : ''}</div>
+        <div class="row-sub">${k.sessions} sessions · ${k.turns} turns · ${((k.tokens || 0) / 1000).toFixed(1)}k tokens${k.reason ? ` · ${esc(k.reason)}` : ''}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span class="status"><span class="dot ${ok ? 'on' : ''}"></span>${esc(badge)}</span>
+        <button class="btn" data-rm-key="${k.index}">Remove</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-rm-key]').forEach((b) => b.addEventListener('click', async () => {
+    const r = await call('remove_api_key', Number(b.dataset.rmKey));
+    if (r && r.ok) { renderKeyPool(r.pool); loadSettings(); toast('Key removed'); }
+  }));
+}
+async function loadKeyPool() {
+  const p = await call('get_keys');
+  if (p) renderKeyPool(p);
+}
+$('btnAddKey').addEventListener('click', async () => {
+  const val = $('fBackupKey').value.trim();
+  if (!val) return;
+  const r = await call('add_backup_key', val);
+  if (r && r.ok) {
+    $('fBackupKey').value = '';
+    renderKeyPool(r.pool);
+    toast(r.added ? `Added ${r.added} backup key${r.added > 1 ? 's' : ''} (live)` : 'Key already in pool');
+  } else if (r && r.error) toast(r.error);
+});
+$('btnResetKeys').addEventListener('click', async () => {
+  const r = await call('reset_api_keys');
+  if (r && r.ok) { renderKeyPool(r.pool); toast('All key cooldowns cleared'); }
+});
 $('btnShowKey').addEventListener('click', () => {
   const f = $('fKey'); const hidden = f.type === 'password';
   f.type = hidden ? 'text' : 'password'; $('btnShowKey').textContent = hidden ? 'Hide' : 'Show';

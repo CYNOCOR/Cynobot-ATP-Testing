@@ -54,7 +54,7 @@ from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
-from cyno import assistant, games, greeting, knowledge, wake, wordchain
+from cyno import assistant, games, greeting, keys, knowledge, wake, wordchain
 from cyno.bus import DEFAULT_STATE, StateBus
 from cyno.stats import stats
 
@@ -211,8 +211,15 @@ class EnglishGeminiLive(GeminiLiveLLMService):
 
     1. Input transcription pinned to our languages.
     2. Optional ReplicatedVoiceConfig hook when custom voice WAV clips are configured.
-    3. is_connected + ready_for_audio for the watchdog, wake handoff, and Word Chain engine.
+    3. Per-key token usage tracking + automatic quota/auth failover detection.
+    4. is_connected + ready_for_audio for the watchdog, wake handoff, and Word Chain engine.
     """
+
+    def __init__(self, *args, key_index: int = 0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._key_index = key_index
+        self.key_failure_kind: str | None = None
+        self.key_failure_rotated: bool = False
 
     async def _connection_task_handler(self, config):
         from google.genai.types import AudioTranscriptionConfig
@@ -229,12 +236,26 @@ class EnglishGeminiLive(GeminiLiveLLMService):
         _active_llms.add(self)
         try:
             await super()._connection_task_handler(config)
+        except Exception as e:
+            kind = keys.classify_error(e)
+            if kind and self.key_failure_kind is None:
+                self.key_failure_kind = kind
+                self.key_failure_rotated = keys.mark_failed(self._key_index, kind, str(e))
+            raise
         finally:
             _active_llms.discard(self)
 
     async def _handle_server_message(self, message):
         if getattr(message, "go_away", None):
             logger.info(f"Gemini GoAway: connection closing in {message.go_away.time_left}, will resume")
+        um = getattr(message, "usage_metadata", None)
+        if um is not None:
+            keys.record_tokens(
+                self._key_index,
+                prompt_tokens=getattr(um, "prompt_token_count", 0) or 0,
+                response_tokens=getattr(um, "response_token_count", 0) or 0,
+                total_tokens=getattr(um, "total_token_count", 0) or 0,
+            )
         await super()._handle_server_message(message)
 
     @property
@@ -768,7 +789,7 @@ def _make_noise_filter(enabled: bool):
         return None
 
 
-def _build_online(transport, observer: DisplayObserver, bus: StateBus, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict):
+def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: str, key_index: int, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict):
     vad = (
         GeminiVADParams(
             start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
@@ -789,7 +810,8 @@ def _build_online(transport, observer: DisplayObserver, bus: StateBus, recorded_
     settings.model = os.getenv("GEMINI_MODEL") or greeting.DEFAULT_MODEL
     suppress_init_reply = recorded_greeting or bool(handoff_pcm)
     llm = EnglishGeminiLive(
-        api_key=os.environ["GOOGLE_API_KEY"],
+        api_key=api_key,
+        key_index=key_index,
         settings=settings,
         inference_on_context_initialization=not suppress_init_reply,
     )
@@ -801,10 +823,17 @@ def _build_online(transport, observer: DisplayObserver, bus: StateBus, recorded_
     return pipeline, context, llm
 
 
-async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, grace_secs: float = 5.0):
+async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, bus: StateBus, grace_secs: float = 5.0):
     down_since = None
     while True:
-        await asyncio.sleep(1)
+        await asyncio.sleep(0.5)
+        if llm.key_failure_kind:
+            reason = "key_rotated" if llm.key_failure_rotated else "quota_exhausted"
+            logger.warning(f"Gemini key failure ({llm.key_failure_kind}) -> ending session ({reason})")
+            stats.reconnects += 1
+            await bus.update(session_end=reason)
+            await runner.cancel()
+            return
         if llm.is_connected:
             down_since = None
             continue
@@ -860,16 +889,24 @@ async def _watch_idle(observer: DisplayObserver, runner: WorkerRunner, bus: Stat
 
 async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     global _active_worker, _active_llm
-    has_key = bool(os.getenv("GOOGLE_API_KEY"))
-    online = has_key and await is_online()
-    if not online:
-        reason = "no_key" if not has_key else "no_internet"
+    picked = keys.pick_key()
+    if picked is None:
+        reason = "quota_exhausted" if keys.has_any_key() else "no_key"
         logger.warning(f"Cannot start voice session ({reason})")
         wake.clear_handoff()
         await bus.update(voice_status="OFFLINE", voice_mode=None, session_end=reason)
         await connection.disconnect()
         return
 
+    if not await is_online():
+        logger.warning("Cannot start voice session (no_internet)")
+        wake.clear_handoff()
+        await bus.update(voice_status="OFFLINE", voice_mode=None, session_end="no_internet")
+        await connection.disconnect()
+        return
+
+    key_idx, api_key = picked
+    keys.record_session(key_idx)
     wake_cfg = wake.load_settings()
     handoff = wake.claim_handoff()
     has_wake_question = bool(handoff and handoff.has_trailing_speech and len(handoff.pcm) >= wake.BYTES_PER_SEC * 0.15)
@@ -877,7 +914,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     starting_wc = wordchain_session.active and not wordchain_session.paused
 
     logger.info(
-        f"Starting Gemini Live session"
+        f"Starting Gemini Live session (Key #{key_idx + 1})"
         + (f" (wake={handoff.phrase!r}, trailing_pcm={len(handoff_pcm)/wake.BYTES_PER_SEC:.2f}s)" if handoff else " (manual/game tap)")
     )
     stats.session_start("ONLINE")
@@ -902,6 +939,8 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         transport,
         observer=observer,
         bus=bus,
+        api_key=api_key,
+        key_index=key_idx,
         recorded_greeting=bool(recorded),
         handoff_pcm=handoff_pcm,
         wake_cfg=wake_cfg,
@@ -966,7 +1005,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         logger.info("Chest display disconnected")
         await runner.cancel()
 
-    watchdog = asyncio.create_task(_watch_gemini(llm, runner))
+    watchdog = asyncio.create_task(_watch_gemini(llm, runner, bus))
     idle_watch = None
 
     @transport.event_handler("on_client_connected")

@@ -478,12 +478,19 @@
       const st = s.voice_status || 'OFFLINE';
       if (st === 'LIVE') { sawLive = true; reconnectTries = 0; }
       const endedCleanly = s.session_end === 'idle' || s.session_end === 'single_turn';
-      const noOnline = s.session_end === 'no_internet' || s.session_end === 'no_key';
+      const noOnline = s.session_end === 'no_internet' || s.session_end === 'no_key' || s.session_end === 'quota_exhausted';
+      const rotated = s.session_end === 'key_rotated';
       if (st === 'OFFLINE' && (endedCleanly || noOnline)) wantVoice = false;
+      if (rotated && s.session_end !== prevEnd) {
+        reconnectTries = 0;
+        toast('Switching to backup API key…', 3000);
+      }
       if (noOnline && s.session_end !== prevEnd) {
         toast(s.session_end === 'no_key'
           ? 'Add a Gemini API key in Cyno Control to start talking.'
-          : 'I need an internet connection to talk right now.', 6000);
+          : s.session_end === 'quota_exhausted'
+            ? 'All Gemini API keys reached their quota. Add a backup key in Cyno Control.'
+            : 'I need an internet connection to talk right now.', 6000);
       }
       if (st === 'OFFLINE' && sawLive && pc) { sawLive = false; dropped(pc); }
       const live = st !== 'OFFLINE';

@@ -28,7 +28,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 
-from cyno import devices, display, games, greeting, kiosk, knowledge, wake
+from cyno import devices, display, games, greeting, keys, kiosk, knowledge, wake
 from cyno.bus import StateBus
 from cyno.voice import run_voice_session
 
@@ -264,11 +264,30 @@ async def get_card(fact_id: str):
 # ---- games (chest screen) ----
 
 
+@app.get("/api/keys")
+async def get_keys():
+    return keys.status_snapshot()
+
+
+@app.post("/api/keys/reload")
+async def reload_keys():
+    """Hot-reload Gemini API keys from .env without restarting the server."""
+    keys.reload_from_env()
+    return keys.status_snapshot()
+
+
+@app.post("/api/keys/reset")
+async def reset_keys():
+    """Clear quota cooldowns so all configured keys can be tried again."""
+    keys.reset_cooldowns()
+    return keys.status_snapshot()
+
+
 @app.get("/api/games")
 async def get_games():
     from cyno.voice import is_online
 
-    online = bool(os.getenv("GOOGLE_API_KEY")) and await is_online(1.0)
+    online = keys.has_any_key() and await is_online(1.0)
     return games.public_config(online)
 
 
