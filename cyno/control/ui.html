@@ -1119,9 +1119,11 @@ $('swOutage').addEventListener('change', async (e) => {
 
 // ---------- settings ----------
 function fillSelect(sel, options, value, fallback) {
-  const opts = [...new Set([...(options || []), value || fallback].filter(Boolean))];
-  sel.innerHTML = opts.map(o => `<option value="${o}">${o}</option>`).join('');
-  sel.value = value || fallback;
+  const chosen = value || fallback;
+  const items = (options || []).map(o => typeof o === 'string' ? { value: o, label: o } : o);
+  if (chosen && !items.some(i => i.value === chosen)) items.push({ value: chosen, label: chosen });
+  sel.innerHTML = items.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+  sel.value = chosen;
 }
 async function loadSettings() {
   settings = await call('get_settings'); if (!settings) return;
