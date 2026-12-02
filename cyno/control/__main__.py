@@ -50,6 +50,17 @@ def tell_user(title: str, message: str, detail: str = ""):
 
 
 def run():
+    # Frozen standalone app mode: `Cyno Control --server` launches the FastAPI voice server.
+    if "--server" in sys.argv:
+        import os
+
+        import uvicorn
+        from cyno.server import app
+
+        port = int(os.getenv("PORT", "7860"))
+        uvicorn.run(app, host="127.0.0.1", port=port)
+        return 0
+
     missing = missing_packages()
     if missing:
         tell_user(

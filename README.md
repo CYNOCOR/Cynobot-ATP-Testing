@@ -1,173 +1,231 @@
-# Cyno Brain — voice demo
+# Cynobot (`cyno-brain`)
 
-The laptop is the robot's brain. One Python server runs the voice pipeline and drives both displays.
+[![CI Tests](https://github.com/CYNOCOR/Cynobot-ATP-Testing/actions/workflows/ci.yml/badge.svg)](https://github.com/CYNOCOR/Cynobot-ATP-Testing/actions/workflows/ci.yml)
+[![Build & Release Desktop Apps](https://github.com/CYNOCOR/Cynobot-ATP-Testing/actions/workflows/release.yml/badge.svg)](https://github.com/CYNOCOR/Cynobot-ATP-Testing/actions/workflows/release.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-blue)
+![Pipecat 1.15](https://img.shields.io/badge/Pipecat-1.15.0-purple)
+![Gemini Live](https://img.shields.io/badge/Voice-Gemini%20Live%20HD-orange)
 
+**Cynobot** (built by **Cynocor**) is the interactive receptionist robot brain for the **Informatics Institute of Technology (IIT)**. A single Python server powers real-time bidirectional voice conversations via **Google Gemini Live**, local hands-free wake-word detection and crowd noise filtering, a deterministic **Word Chain** engine, interactive touchscreen games, a **Cyno Control** desktop operator app, and synchronized dual displays (Chest Touchscreen + Head/Face Display).
+
+---
+
+## Interface & App Screenshots
+
+### Robot Displays (Chest Touchscreen & Head/Face Screen)
+| Chest Display — Hands-Free Standby (`/chest/`) | Head / Face Display (`/face/`) |
+|---|---|
+| ![Chest Display Standby](docs/screenshots/chest-home.png) | ![Face Display](docs/screenshots/face-display.png) |
+
+### Cyno Control Desktop App (`pywebview`)
+| Overview Dashboard & Live Telemetry | Live Wake-Word & Crowd Filter Calibration |
+|---|---|
+| ![Cyno Control Overview](docs/screenshots/control-overview.png) | ![Cyno Control Crowd Filter](docs/screenshots/control-crowd.png) |
+
+| Settings — Unlimited Backup API Keys (Auto-Failover) & 30 Google HD Voices |
+|---|
+| ![Cyno Control Settings](docs/screenshots/control-settings.png) |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Chest["Chest Touchscreen (Chrome / Kiosk)"]
+        MIC["Browser Mic<br/>(WebRTC AEC + NS)"]
+        SPK["Speaker + Glass UI<br/>(Cards, QR, Games)"]
+    end
+
+    subgraph Standby["Standby Wake-Word Engine (cyno/wake.py)"]
+        WSW["/ws/wake<br/>16 kHz PCM"]
+        VAD["RMS Proximity Gate<br/>+ Silero VAD"]
+        WSP["faster-whisper tiny.en<br/>(~75 MB · 'Cynox' / 'Cynobot')"]
+        RING["3.2 s Ring Buffer<br/>+ Handoff Buffer"]
+    end
+
+    subgraph Active["Active Voice Pipeline (cyno/voice.py)"]
+        RNN["RNNoiseFilter<br/>(Neural Noise Suppression)"]
+        GATE["CrowdGateProcessor<br/>(Proximity Gate + Half-Duplex)"]
+        WC["WordChainSession<br/>(204k Dict · Zero Hallucination)"]
+        GEM["EnglishGeminiLive<br/>(30 HD Voices · Crowd VAD)"]
+        KEYS["Key Failover Pool (cyno/keys.py)<br/>429 Auto-Switch + Token Tracker"]
+    end
+
+    subgraph Sync["State & Action Verification"]
+        OBS["DisplayObserver<br/>+ Action Verifier (1.2 s Ack)"]
+        BUS["StateBus (/ws)"]
+        KB["data/knowledge.json<br/>+ data/media/ + QR SVG"]
+    end
+
+    MIC -->|"Standby"| WSW --> VAD --> WSP --> RING
+    RING -->|"Zero-delay flush"| GATE
+    MIC -->|"Active WebRTC (/api/offer)"| RNN --> GATE
+    GATE -->|"Normal Chat"| GEM
+    GATE -->|"Word Chain Active"| WC -->|"Exact verified line"| GEM
+    KEYS <--> GEM
+    KB --> GEM
+    KB --> OBS
+    GEM --> OBS --> BUS
+    GEM -->|"24 kHz Audio"| SPK
+    BUS --> SPK
+    BUS --> FACE["Head / Face Display (/face/)"]
+    BUS --> CTRL["Cyno Control App (pywebview)"]
 ```
-Chest page (laptop touchscreen, Chrome)
-  standby mic ──/ws/wake──► local WakeListener (Silero VAD + RMS gate + tiny.en)
-                             └─ hears "Hey Cynox" / "Hey Cynobot" + buffers trailing speech
-  active mic  ──WebRTC────► RNNoise + CrowdGate ──► Gemini Live (speech-to-speech)
-                                  │  observer: THINKING / SPEAKING / captions / cards
-                                  ▼
-                        StateBus  /ws  ──► Face page (2nd screen)  +  Chest page
-                                  ▲
-                   data/knowledge.json (IIT facts)
+
+---
+
+## Key Features
+
+### 1. Hands-Free Wake Word & Zero-Delay Handoff (`cyno/wake.py`)
+- Listens continuously in standby for **`Cynox` / `Hey Cynox`** (pronounced *"Sainox"*) and **`Cynobot` / `Hey Cynobot`** (pronounced *"Sainobot"*), with phonetic matching tailored for local accents and strict negative filtering against false positives.
+- Runs locally on CPU using **`faster-whisper tiny.en`** (~75 MB RAM, ~150 ms inference) gated by **Silero VAD** and a **proximity RMS loudness floor** — zero audio is sent to Gemini until a wake word is spoken (or a visitor taps **Tap to talk**).
+- Uses a **3.2-second rolling PCM ring buffer + handoff buffer** so single-breath requests (*"Hey Cynox, where is the library?"*) flush seamlessly into Gemini Live with zero clipped syllables. Wake-only triggers (*"Hey Cynox"*) play an instant cached Gemini-voice greeting.
+
+### 2. Multi-Layer Crowd Noise Filtering (`cyno/voice.py`, `cyno/control/ui.html`)
+- **Browser WebRTC AEC + Noise Suppression** (prevents speaker feedback).
+- **Server-Side Neural Noise Suppression (`RNNoiseFilter`)** via `pipecat-ai[rnnoise]`.
+- **Proximity RMS Noise Gate** with a **live Mic Level vs. Gate calibration meter** in Cyno Control.
+- **Crowd-Tuned Gemini Live VAD** (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_HIGH`) and an optional **Half-Duplex (Block Interruptions While Speaking)** toggle for loud/echoey venues.
+- Configurable **Follow-up vs. Strict Single-Turn Mode** and live-tunable **Standby Idle Timeout** (`idle_secs`, default `25 s`) without restarting the server.
+
+### 3. Unlimited Gemini API Key Failover & Daily Usage Tracking (`cyno/keys.py`)
+- Store a primary key (`GOOGLE_API_KEY`) plus **unlimited backup keys** (`GOOGLE_API_KEYS`) in `.env` (gitignored).
+- Automatically detects `429 RESOURCE_EXHAUSTED` / quota or invalid-key errors, puts the exhausted key on cooldown, switches to the next healthy key, and reconnects cleanly.
+- Add, remove, or reset keys **live from Cyno Control → Settings** with zero server restart.
+- Tracks daily sessions, turns, and exact Gemini `usage_metadata` tokens per key in `data/usage.json` (gitignored, stored only by masked hint).
+
+### 4. 30 Google HD Native Audio Voices + Custom Voice Hook
+- All **30 Google Gemini Live HD Native Audio voices** (with style/gender descriptions) are selectable in **Cyno Control → Settings → Voice** (`Aoede`, `Sulafat`, `Zephyr`, `Puck`, `Achird`, `Kore`, `Charon`, `Fenrir`, etc.).
+- Future-ready `ReplicatedVoiceConfig` hook (`CUSTOM_VOICE_SAMPLE` + `CUSTOM_VOICE_CONSENT` 24 kHz WAV clips) wired into `EnglishGeminiLive`.
+
+### 5. Deterministic Word Chain & Interactive Chest Games (`cyno/wordchain.py`, `cyno/games.py`, `cyno/web/chest/games.js`)
+- **Zero-Hallucination Word Chain**: Server-side Python engine backed by a bundled 204k kid-safe English dictionary (`data/words_en.txt.gz`) and curated A–Z everyday bot word bank. Captures visitor moves locally via Silero VAD + `tiny.en`, validates starting letter, duplicates, and real English words, updates `state.wordchain`, and drives Gemini Live to speak the exact verified reply. Supports `"hint"`, `"repeat"`, `"stop"`, game switching, and mid-game campus questions.
+- **5 Touch Games**: Brain Riddles, Memory Match, Picture Puzzle, Find Your Degree quiz, and **Cyno Run** (`runner.js`, endless neon runner).
+- **Action Verifier & Live Chest UI Tracker**: `POST /api/chest-ui` acknowledges every `game_request` (with a 1.2 s retry watchdog), full-turn `games.voice_request()` handles split transcripts, and `games.bot_action()` + `SCREEN_PROMISE_RE` guarantee that whenever Cynobot says it opened/resumed/closed a game or showed a map/QR card, the chest screen executes it.
+
+### 6. Dual Displays, Kiosk PIN Lock & Knowledge Base
+- **Chest Screen (`/chest/`)**: 3D firing-neuron idle brain (`brain.js`), WebGL audio-reactive particles (`particles.js`), floating glass info cards with local SVG QR codes (`/api/qr`) and campus media (`/media/`), plus Chrome/Edge kiosk mode locked behind a salted-hash staff PIN (`cyno/kiosk.py`).
+- **Face Screen (`/face/`)**: Glowing animated eyes (Sparkle Rings or Pills), mouth synced to live voice level, contextual emotion moments (hearts, wink, laugh, sparkle, thumbs-up, dizzy, confused, grumpy), and automatic dozing/waking.
+- **Editable Knowledge Base (`data/knowledge.json`)**: Manage confirmed IIT facts, pictures, QR links, strict accuracy rules, and social-chat boundaries live in Cyno Control.
+
+---
+
+## Project Structure
+
+```text
+cyno-brain/
+├── .github/workflows/
+│   ├── ci.yml                  # Automated Python, Word Chain, Wake-Word, Key-Pool & JS tests
+│   └── release.yml             # Automated Windows (.exe) & macOS (.app) PyInstaller Releases
+├── packaging/
+│   └── cyno.spec               # Cross-platform PyInstaller standalone app spec
+├── docs/screenshots/           # Live UI & app screenshots embedded in README
+├── cyno/
+│   ├── server.py               # FastAPI server, WebRTC /api/offer, /ws, /ws/wake, REST APIs
+│   ├── voice.py                # Pipecat + Gemini Live pipeline, RNNoise, CrowdGate, Action Verifier
+│   ├── wake.py                 # Local wake-word engine (tiny.en + Silero VAD + RMS gate + ring buffer)
+│   ├── wordchain.py            # Deterministic Word Chain engine + A-Z bot word bank + validator
+│   ├── keys.py                 # Unlimited Gemini API key failover pool + daily token tracker
+│   ├── games.py                # Games config, voice/bot action matchers, scores & prompts
+│   ├── knowledge.py            # Editable IIT knowledge base, card/QR picker & overlap checker
+│   ├── assistant.py            # Greeting, custom instructions, strict/social rules & temperature
+│   ├── greeting.py             # Cached Gemini-voice greeting recorder (uses key failover pool)
+│   ├── bus.py                  # Shared WebSocket StateBus for Chest, Face & Control displays
+│   ├── display.py              # Face alignment frame, calm/sleep life & chest 3D scene settings
+│   ├── devices.py              # Per-browser mic / speaker / camera selection
+│   ├── kiosk.py                # Locked Chrome/Edge kiosk launcher with salted-hash PIN
+│   ├── stats.py                # Runtime session, turn, wake-trigger & latency telemetry
+│   ├── setup_env.py            # Interactive .env bootstrap helper
+│   ├── control/
+│   │   ├── __main__.py         # Cyno Control entry point (+ frozen --server mode)
+│   │   ├── app.py              # PyWebView desktop backend (server lifecycle, live controls, keys)
+│   │   ├── ui.html             # Cyno Control desktop UI (Overview, Knowledge, Games, Controls, Settings, Activity)
+│   │   ├── envfile.py          # Comment-preserving .env reader/writer
+│   │   ├── install_icons.py    # Desktop shortcut & icon installer (macOS / Windows)
+│   │   └── assets/             # Cynocor icons & wordmarks
+│   └── web/
+│       ├── chest/              # Chest touchscreen UI (index.html, games.js, runner.js, brain.js, particles.js, devices.js, kiosk.js)
+│       ├── face/               # Head display UI (index.html, expressions-test.html)
+│       └── shared/theme.css    # Unified Red / Blue neon theme shared by both screens
+├── data/
+│   ├── knowledge.json          # IIT facts, keywords, pictures & QR links
+│   ├── assistant.json          # Greeting, team instructions & answer rules
+│   ├── game_content.json       # Brain Riddles & Find Your Degree quiz content
+│   ├── words_en.txt.gz         # Bundled 204k kid-safe English dictionary for Word Chain
+│   └── media/                  # Campus photos, maps & puzzle pictures
+├── requirements.txt            # Python 3.12 dependencies (Pipecat, RNNoise, Whisper, FastAPI, PyWebView)
+├── setup-mac.sh / setup-windows.bat & .ps1
+├── start-mac.sh / start-windows.bat & .ps1
+├── update-mac.sh / update-windows.bat
+└── Cyno Control.command / Cyno Control.bat
 ```
 
-**Wake word & crowd filtering:** In standby, a tiny local listener (`faster-whisper tiny.en`, ~75 MB RAM,
-gated by Silero VAD and a proximity volume floor) listens for **"Cynox" / "Hey Cynox"** (pronounced *"Sainox"*)
-or **"Cynobot" / "Hey Cynobot"** (pronounced *"Sainobot"*). Zero audio goes to Gemini until a wake word is
-heard (or someone taps **Tap to talk**). If a visitor asks a question in one breath (*"Hey Cynox, where is the
-library?"*), the audio right after the wake word is buffered during handshake and flushed straight into Gemini
-Live with no clipped words. During active conversations, RNNoise, a proximity noise gate, crowd-tuned Gemini
-VAD, and an optional half-duplex (no-interruptions) toggle keep background chatter from interrupting answers.
-The previous Ollama offline fallback is preserved on branch `archive/ollama-offline`.
+---
 
-**All-day sessions:** Gemini context window compression is on, so a session isn't cut off at Google's
-15-minute audio limit. Google also closes each connection after ~10 minutes; Pipecat resumes it with a saved handle
-(you'll see `Gemini GoAway` in the log).
+## Quick Start
 
-**Language:** speech is locked to English (`CYNO_LANGUAGES=en-US`). To try Sinhala later, set `CYNO_LANGUAGES=en-US,si-LK`
-and relax the "Always reply in English" rule in `cyno/voice.py`.
+### Option 1: Download Prebuilt Desktop App (GitHub Releases)
+1. Go to the repository's **Releases** tab and download **`CynoControl-Windows.zip`** (Windows) or **`CynoControl-macOS.zip`** (macOS).
+2. Extract and open **`Cyno Control.exe`** (Windows) or **`Cyno Control.app`** (macOS).
+3. Go to **Settings → Online · Gemini**, paste your Gemini API key (and any backup keys), click **Save**, then click **Start Cyno** on the Overview page.
 
-## Quick install (teammates start here)
+### Option 2: Run from Source (Recommended for Development)
 
-Copy the **`cyno-brain` folder** (or clone it). It holds everything, including both screens' pages. Then, with internet on:
+| Platform | First-Time Setup | Start Cyno | After `git pull` |
+|---|---|---|---|
+| **macOS** | `bash setup-mac.sh` | Double-click `Cyno Control.command` (or `bash start-mac.sh`) | `bash update-mac.sh` |
+| **Windows** | Double-click `setup-windows.bat` | Double-click `Cyno Control.bat` (or `start-windows.bat`) | Double-click `update-windows.bat` |
 
-| | Install (once, ~15–30 min) | Start the robot |
+Get a free Gemini API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Never commit `.env`.
+
+---
+
+## API & WebSocket Endpoints
+
+| Endpoint | Type | Purpose |
 |---|---|---|
-| **Windows** | double-click `setup-windows.bat` | double-click `start-windows.bat` |
-| **Mac** | in Terminal: `bash setup-mac.sh` | in Terminal: `bash start-mac.sh` |
+| `/chest/` · `/face/` | Static HTML | Chest touchscreen display & Head/Face display |
+| `/ws` | WebSocket | Shared `StateBus` pushing live expressions, captions, cards, wake & game state |
+| `/ws/wake` | WebSocket | Standby 16 kHz Int16 PCM audio stream for local wake-word detection |
+| `/api/offer` | `POST` / `PATCH` | WebRTC SDP & ICE signalling for the active Pipecat voice pipeline |
+| `/api/wake` · `/api/wake/mic` | `GET` / `POST` | Live wake-word, crowd noise gate, idle timeout & real-time mic RMS meter |
+| `/api/keys` · `/api/keys/reload` · `/api/keys/reset` | `GET` / `POST` | Multi-key pool status, daily token usage, hot-reload from `.env` & cooldown reset |
+| `/api/chest-ui` | `POST` | Live chest screen state reporting & `game_request` acknowledgement |
+| `/api/wordchain/{start,pause,resume,stop}` | `POST` | Authoritative server-side Word Chain lifecycle controls |
+| `/api/games` · `/api/games/score` | `GET` / `POST` | Games configuration, puzzle images & daily high scores |
+| `/api/qr?data=...` | `GET` | Local SVG QR code generator (works offline) |
+| `/api/kiosk/{open,close,unlock}` | `POST` | Staff-PIN locked Chrome/Edge kiosk window management |
 
-The installer handles everything: uv, Python 3.12, all packages (including RNNoise), your Gemini API key
-(typed hidden, saved only to `.env`), and the ~75 MB local wake-word listener. It is safe to re-run.
-The start script launches the server, then opens the chest and face pages in Chrome.
-On the chest page allow the mic once (automatic in kiosk mode), then say **"Hey Cynox"** or tap **Tap to talk**; on the face page press **F** for fullscreen.
+---
 
-**After pulling new code**, double-click `update-windows.bat` (Windows) or run `bash update-mac.sh` (Mac). It installs
-any new Python packages in a minute or two; the full `setup-*` is only needed the first time.
+## Environment Variables (`.env`)
 
-**If Start Cyno doesn't bring Cyno up,** the Overview page now says why in one sentence (a missing package, a busy port, a
-missing folder); the full output is on the Activity page.
-
-**If Cyno Control won't open:** it now says why. On Windows a message box names the problem (usually a missing
-package: run `update-windows.bat`), and the full details are saved in `cyno-control-error.log` in the Cyno folder.
-
-### Cyno Control (the app)
-
-After setup, open **Cyno Control**: double-click `Cyno Control.command` (Mac) or `Cyno Control.bat` (Windows).
-It runs everything without a terminal:
-
-- **Overview:** start/stop/restart Cyno; live stats (mode, reply delay, questions heard, sessions & wake-word
-  triggers, reconnects, uptime, CPU, memory); the live conversation; and Gemini Live + wake-word status.
-- **Knowledge:** teach Cyno without code. **Instructions** are free text added to Cyno's brief (e.g. "Today is
-  Open Day…"), plus an editable greeting; they're stored in `data/assistant.json`. **Campus facts** can be added,
-  edited, marked confirmed or deleted (stored in `data/knowledge.json`). **Try a question** shows which fact Cyno
-  would answer from. All of this applies from the next conversation, with no restart.
-  **Answer rules:** *Strict answers* (on by default) makes Cyno use only confirmed facts, never guess
-  names, numbers or directions, and say "I'm not sure, please check with the front desk" when facts are missing
-  or disagree; it also lowers the model's temperature. *Stay on topic* makes it decline non-IIT questions.
-  *Social chat* (on by default) lets Cyno do friendly small talk and clean jokes. It keeps safety limits: no
-  politics, religion, romance, insults or personal details, no made-up time, weather or news, and help for upset
-  visitors. Campus facts still follow the strict rules. Turn it off for receptionist-only answers.
-  The fact editor warns when a new fact overlaps existing ones, which is where contradictions start.
-- **Games** (own page in Cyno Control): short games on the chest screen, opened with the Games button or by
-  saying "play a game". Brain Riddles, Memory Match, Picture Puzzle and Find Your Degree are tap games and work
-  offline; Word Chain is played by voice and is hidden when Cynobot is offline. Each game has an on/off switch,
-  plus a master switch. A game ends at the time limit (default 2 minutes) and a tap game closes after 30 seconds
-  with no touch. Today's best per game is kept with no names (`data/game_scores.json`). Riddles and the degree
-  quiz live in `data/game_content.json`; puzzle pictures are added on the Games page (`data/media/puzzles/`).
-  **Cyno Run** (`runner.js`): an endless runner like the browser's dino game. Cynobot rolls along a neon circuit floor;
-  tap to jump (hold for higher), swipe down or tap low to duck under drones, and grab batteries (10 points each, plus
-  1 point a metre). Easy has 3 lives and starts slow; Normal is one crash and out. While it runs the particle background
-  rests and the head screen watches the game, gasps at a crash and shows hearts for a new best today. *Game sounds*
-  (on the Games page) switches its little bleeps on or off.
-  **A question mid-game:** when a visitor asks Cynobot something during a game, the game steps aside with its clock
-  paused, so the answer, card and QR code show. A *Back to …* button brings it back; it also returns by itself 20 seconds
-  after the answer, or when the visitor says "back to the game". In Word Chain a single word is a move, not a question.
-- **Devices** (Controls page): choose the microphone, speaker and camera Cynobot uses. Press *Find devices* with
-  the chest screen open and allow the mic and camera once. Only Cynobot is affected, not the computer's sound
-  settings, and it works the same on macOS and Windows (choosing a speaker needs Chrome or Edge).
-- **Locked chest screen** (Controls page): set a 4 to 8 digit staff PIN, then *Open locked* opens the chest
-  screen in Chrome or Edge kiosk mode: full screen, no close button, tabs or address bar. Staff tap the CYNOBOT
-  logo three times, then hold it for 10 seconds (a countdown shows), and enter the PIN to close it (five wrong tries lock the pad for a minute), or use *Unlock and close* in
-  Cyno Control. The PIN is stored only as a salted hash in `data/kiosk.json`. A keyboard can still quit a kiosk
-  browser (Alt+F4 / Cmd+Q), so don't leave one attached to the robot.
-- **Chest screen design:** a particle scene (`particles.js`, plain WebGL, no downloads) sits behind minimal glass:
-  a slowly turning 3D brain of about 500 firing neurons when idle (`brain.js`: spikes cascade between neighbours like a live
-  brain scan, with a bigger wave every few seconds; it cross-fades with the particles, and the particles rest while it shows),
-  a ring that ripples with the visitor's voice, a swirl while thinking, a wave while answering,
-  and a line drawing for the topic before its card. Facts pick their drawing automatically, or in the fact editor.
-  The home screen has tap shortcuts (Find us, Courses, Apply, Games) that show a fact's card with no conversation.
-  *Controls > Displays > Chest background* sets how much it draws (Automatic, Full, Light, Off) and shows the
-  frame rate the chest screen reports. Light draws about 300 neurons in the idle brain, Off shows no brain. The other idle
-  designs that were considered are kept at `/chest/idle-lab.html`. With no 3D in the browser the page uses a plain background by itself (the idle brain still shows, as it needs no 3D).
-  The previous design is kept at `/chest/classic.html`.
-- **Face (head screen):** big sparkly eyes with blush, random blinks and glances, and a slow "breath". It listens
-  with a head tilt, looks up with "..." while thinking, and its mouth follows Cynobot's voice (the chest page sends
-  the loudness as it plays). Moments: heart eyes when a visitor says thank you or pays a compliment, a wink for
-  goodbye, surprised-then-happy when a game finishes, a glance down when a card appears, and it dozes off ("z z z")
-  when nobody has talked to it for a while, waking with a stretch.
-  **Expressions** are glowing shapes swapped in with a quick blink: hearts (thank you), shy arcs with blush (a
-  compliment), > < (the visitor laughs), stars ("wow"), a thumbs-up ("good job"), a wink (goodbye), spirals (a crash
-  in Cyno Run), "— — ?" (Cynobot isn't sure), sweat drops (Cynobot can't help), drooping eyes (the visitor is sad or
-  stressed), a pout (rude words), and ‿ ‿ when dozing. Each moment also pops small shapes in the theme colour (floating hearts, a star burst,
-  confetti, "ha", circling stars, a tear, steam puffs), the eyes bounce into the new look, and the frame flashes and glows
-  with Cynobot's voice. *Calm face* turns these off. Now and then, with nobody talking, it plays a small idle mood.
-  *Eye style* in Cyno Control picks Sparkle rings or Pills. Try every expression at `/face/expressions-test.html`. *Controls > Displays* has a *Calm face* switch
-  (no glances, breathing or hops) and *Face dozes off after* (1 to 10 minutes, or never), stored in `data/display.json`.
-- **Colours (both screens):** the face and chest screens read their colours from one file,
-  `cyno/web/shared/theme.css`, for the Red and the Blue theme: glow colour, text, background glow, glass tint and
-  the chest's particle colours. Change a value there and both screens follow, so they always match.
-- **Appearance:** Auto / Light / Dark switch at the bottom of the sidebar (remembered on this computer).
-- **Controls:** open the chest/face displays, set the face expression and color, tune the **Wake word & crowd filter** live (hands-free wake word on/off, follow-up vs single-turn mode, standby timeout, proximity noise gate with live mic level bar, Silero VAD certainty, RNNoise, crowd-tuned Gemini VAD, and block interruptions while speaking), and simulate a Wi-Fi drop.
-- **Settings:** `.env` values, including the Gemini API key (hidden, never shown in full) and local wake-word model (`tiny.en` / `base.en`). Save, then Restart.
-- **Activity:** the live server log, with a Problems filter.
-
-Closing the app stops the server it started.
-
-**Never share `.env`** (it holds the API key). Each person uses their own free key from https://aistudio.google.com/apikey.
-
-## Manual setup (what the scripts do)
-
-1. `uv venv --python 3.12 .venv` then `uv pip install --python .venv -r requirements.txt`
-2. `.venv/bin/python -m cyno.setup_env` (creates `.env`, asks for the Gemini API key)
-3. Run: `.venv/bin/python -m cyno.server`, then open http://localhost:7860/chest/ and http://localhost:7860/face/
-
-On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`.
-
-To rehearse a Wi-Fi drop **mid-conversation**, start with `CYNO_DEBUG=1`, talk to Cyno, then:
-`curl -X POST localhost:7860/api/debug/outage -H 'content-type: application/json' -d '{"blocked":true}'`
-(`{"blocked":false}` restores it). Within ~5 s a watchdog ends the dead Gemini session and the chest page attempts to reconnect cleanly.
-
-## Edit what Cyno knows
-
-`data/knowledge.json` is read when each conversation starts: both brains get every confirmed fact in
-their instructions. Website facts came from iit.ac.lk (each entry has its `source`). Entries with
-`"verified": false` are in-building directions copied from the old demo. Confirm them before the demo.
-
-**Chest screen visuals.** A fact can also have a **picture** (a file in `data/media/`, shown across the
-chest card) and a **link** (shown as a QR code visitors scan with their phone). Set both in Cyno Control
-when editing a fact. The "IIT campuses" fact shows `data/media/main-campus-map.png` (map data
-© OpenStreetMap contributors) and a QR code for directions.
-
-**Greeting.** Online, Cyno records its greeting once in the Gemini voice (`data/greeting_cache/`) and
-plays that recording to each visitor, because Gemini Live often went silent when asked to greet on its
-own. Changing the greeting, voice or model records a new one.
-
-**Visitor left.** If nobody speaks for `CYNO_IDLE_SECS` seconds after Cyno's last words, Cyno hangs up,
-clears the chest screen and shows "Tap to talk" again.
-
-## Settings (.env)
-
-| Variable | Default | Meaning |
+| Variable | Default | Description |
 |---|---|---|
-| `GEMINI_VOICE` | Aoede | Online voice: Puck, Charon, Kore, Fenrir, Aoede |
-| `GEMINI_MODEL` | models/gemini-3.1-flash-live-preview | Online brain. In tests `gemini-3.8-live` often sent an answer's words without its sound; 3.1 Flash spoke every answer |
-| `CYNO_LANGUAGES` | en-US | Languages the speech input is hinted to |
-| `WAKE_WHISPER_MODEL` | tiny.en | Local wake-word model (`tiny.en` ~75 MB RAM, `base.en` slightly more accurate) |
-| `CYNO_IDLE_SECS` | 25 | Default seconds of silence before Cyno returns to standby (`0` = never; also live-tunable in Cyno Control) |
+| `GOOGLE_API_KEY` | *(required)* | Primary Gemini API key (Key #1) |
+| `GOOGLE_API_KEYS` | *(optional)* | Comma-separated backup Gemini API keys for automatic `429` failover |
+| `GEMINI_VOICE` | `Aoede` | Any of Google's 30 HD Native Audio prebuilt voices |
+| `GEMINI_MODEL` | `models/gemini-3.1-flash-live-preview` | Gemini Live speech-to-speech model |
+| `CYNO_LANGUAGES` | `en-US` | Speech transcription language hints (e.g. `en-US,si-LK`) |
+| `WAKE_WHISPER_MODEL` | `tiny.en` | Local standby wake-word model (`tiny.en` ~75 MB RAM or `base.en`) |
+| `CYNO_IDLE_SECS` | `25` | Default silence timeout before returning to standby (also live-tunable in Cyno Control) |
+| `PORT` | `7860` | Local HTTP/WebSocket server port |
+| `CUSTOM_VOICE_SAMPLE` / `CUSTOM_VOICE_CONSENT` | *(optional)* | Paths to 24 kHz WAV clips for future `ReplicatedVoiceConfig` custom voice |
 
-## Operator override
+---
 
-`POST /api/state` with JSON (e.g. `{"expression":"HAPPY"}`) pushes a state to both displays.
+## Demo-Day Crowd Calibration Checklist
+1. Open **Cyno Control → Controls → Wake word & crowd filter** with the chest screen open.
+2. Watch the **live mic level bar** while the room has normal background chatter, then drag **Crowd noise gate (proximity)** just above the ambient room noise level so only someone standing in front of Cynobot turns the bar blue.
+3. Keep **Neural noise suppression (RNNoise)** and **Crowd-tuned Gemini VAD** enabled; if the hall is very echoey or loud, turn on **Block interruptions while speaking**.
+4. Add 2–3 backup keys in **Settings → Backup API keys** so Cynobot runs uninterrupted all day.
+
+---
+
+## Branches & CI/CD Automation
+- **`main`**: Production Gemini Live-only brain with wake word, crowd filtering, deterministic Word Chain, action verifier, 30 HD voices, and multi-key failover.
+- **`archive/ollama-offline`**: Preserved snapshot of the earlier Whisper + Ollama (`llama3.2:3b`) + Kokoro local offline fallback.
+- **GitHub Actions**:
+  - **CI Tests** (`.github/workflows/ci.yml`) runs automatically on every push/PR to `main`.
+  - **Build & Release Desktop Apps** (`.github/workflows/release.yml`) runs on version tags (`git tag v1.0.0 && git push origin v1.0.0`) or manually from the **Actions** tab to build and publish standalone **Windows (`CynoControl-Windows.zip`)** and **macOS (`CynoControl-macOS.zip`)** apps to **GitHub Releases**.

@@ -1,0 +1,108 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv -r requirements.txt
+
+      - name: Compile Python modules
+        run: |
+          .venv/bin/python -m py_compile \
+            cyno/assistant.py cyno/bus.py cyno/devices.py cyno/display.py \
+            cyno/games.py cyno/greeting.py cyno/keys.py cyno/kiosk.py \
+            cyno/knowledge.py cyno/server.py cyno/setup_env.py cyno/stats.py \
+            cyno/voice.py cyno/wake.py cyno/wordchain.py \
+            cyno/control/app.py cyno/control/envfile.py cyno/control/__main__.py
+
+      - name: Run unit & API verification suite
+        run: |
+          .venv/bin/python - << 'EOF'
+          from fastapi.testclient import TestClient
+          from cyno import games, keys, server, wake, wordchain
+
+          # 1. Wake-word phonetic matcher ("Sainox" & "Sainobot")
+          assert wake.match_wake_phrase("Hey Sainox, where is the library?").phrase == "Hey Cynox"
+          assert wake.match_wake_phrase("Cynox").phrase == "Cynox"
+          assert wake.match_wake_phrase("Hey Sainobot, how do I apply?").phrase == "Hey Cynobot"
+          assert wake.match_wake_phrase("there are six students waiting") is None
+          assert wake.match_wake_phrase("the sinks are in the lab") is None
+
+          # 2. Deterministic Word Chain engine
+          wc = wordchain.WordChainSession()
+          wc.start()
+          wc.bot_word, wc.expected_letter, wc.used, wc.chain = "robot", "T", {"robot"}, [{"word": "robot", "by": "bot"}]
+          r = wc.handle_text("Um, my word is tiger please")
+          assert r["kind"] == "move_ok" and r["word"] == "tiger" and r["bot_word"].startswith("r")
+          assert wc.handle_text("apple")["reason"] == "wrong_letter"
+          wc.expected_letter = "T"
+          assert wc.handle_text("tiger")["reason"] == "duplicate"
+          assert wc.handle_text("tblorpxz")["reason"] == "not_a_word"
+          assert wc.handle_text("Where is the IIT library?")["kind"] == "question" and wc.paused
+          wc.resume()
+          assert wc.handle_text("stop the game")["kind"] == "stop" and not wc.active
+
+          # 3. Action verifier (voice + bot-speech safety net)
+          assert games.voice_request("let us play word chain") == "wordchain"
+          assert games.voice_request("bring back the game") == "resume"
+          assert games.voice_request("close the game") == "close"
+          assert games.bot_action("Sure, Cyno Run is open on my chest screen!") == "runner"
+          assert games.bot_action("It is back on my screen for you.") == "resume"
+          assert games.bot_action("I have closed the game.") == "close"
+
+          # 4. Multi-key quota failover pool
+          keys._keys = ["AIzaKey11111111", "AIzaKey22222222"]
+          keys._active_idx = 0
+          keys._cooldowns.clear()
+          keys._invalid.clear()
+          assert keys.pick_key() == (0, "AIzaKey11111111")
+          assert keys.mark_failed(0, "quota", "429 RESOURCE_EXHAUSTED") is True
+          assert keys.pick_key() == (1, "AIzaKey22222222")
+          assert keys.mark_failed(1, "quota", "Quota exceeded") is False
+          assert keys.pick_key() is None
+          keys.reset_cooldowns()
+
+          # 5. FastAPI endpoints
+          client = TestClient(server.app)
+          assert client.get("/api/state").status_code == 200
+          assert client.get("/api/wake").status_code == 200
+          assert client.get("/api/keys").status_code == 200
+          assert client.post("/api/chest-ui", json={"screen": "game", "game_id": "runner", "ack_ts": 1}).status_code == 200
+          assert client.post("/api/wordchain/start").json()["active"] is True
+          assert client.post("/api/wordchain/stop").json()["active"] is False
+          print("All CI checks passed!")
+          EOF
+
+      - name: Validate frontend JavaScript syntax
+        run: |
+          node --check cyno/web/chest/games.js
+          node --check cyno/web/chest/runner.js
+          node --check cyno/web/chest/devices.js
+          python3 - << 'EOF'
+          import os, re, subprocess, tempfile
+          for path in ("cyno/web/chest/index.html", "cyno/control/ui.html"):
+              html = open(path, encoding="utf-8").read()
+              for b in re.findall(r"<script>(.*?)</script>", html, re.S):
+                  with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+                      f.write(b); name = f.name
+                  try:
+                      subprocess.run(["node", "--check", name], check=True)
+                  finally:
+                      os.unlink(name)
+          print("All inline JS checks passed!")
+          EOF
