@@ -129,6 +129,8 @@ async def get_wake():
 async def set_wake(body: dict):
     """Cyno Control: live wake-word, crowd gate, and idle-timeout controls (no restart needed)."""
     cfg = wake.save_settings(body)
+    if cfg["enabled"] and not wake.is_ready():
+        wake.start_preload(bus)
     changes = {"wake_settings": cfg}
     if bus.state.get("voice_status") == "OFFLINE":
         changes["wake_status"] = "LISTENING" if (cfg["enabled"] and wake.is_ready()) else ("LOADING" if cfg["enabled"] else "OFF")
@@ -171,6 +173,25 @@ async def get_stats():
     from cyno.stats import stats
 
     return {**stats.snapshot(), "debug": os.getenv("CYNO_DEBUG") == "1"}
+
+
+@app.get("/api/control-summary")
+async def get_control_summary():
+    """Single batched endpoint for Cyno Control (replaces 4 separate 1 Hz polls)."""
+    from cyno.stats import stats
+
+    return {
+        "state": bus.state,
+        "stats": {**stats.snapshot(), "debug": os.getenv("CYNO_DEBUG") == "1"},
+        "wake": {
+            "settings": wake.load_settings(),
+            "ready": wake.is_ready(),
+            "error": wake.ready_error(),
+            "model": wake.wake_model_name(),
+            "mic": wake.mic_meter_snapshot(),
+        },
+        "keys": keys.status_snapshot(),
+    }
 
 
 @app.post("/api/state")
@@ -466,4 +487,4 @@ app.mount("/media", StaticFiles(directory=knowledge.MEDIA_DIR), name="media")
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "7860"))
     logger.info(f"Chest display: http://localhost:{port}/chest/   Face display: http://localhost:{port}/face/")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)

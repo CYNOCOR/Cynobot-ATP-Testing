@@ -85,6 +85,11 @@ def _child_env() -> dict:
         env.pop(key, None)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"  # loguru prints non-ASCII; Windows consoles default to cp1252
+    # Cap native thread pools so Whisper/ONNX/NumPy don't oversubscribe CPU cores on Windows laptops.
+    threads = str(min(4, max(2, (os.cpu_count() or 4) // 2)))
+    env.setdefault("OMP_NUM_THREADS", threads)
+    env.setdefault("OPENBLAS_NUM_THREADS", threads)
+    env.setdefault("MKL_NUM_THREADS", threads)
     return env
 
 
@@ -124,6 +129,7 @@ class Api:
         self._lock = threading.Lock()
         self._stopping = False  # we asked the server to stop, so its exit is not a failure
         self._failure: dict | None = None  # why the server last stopped by itself
+        self._http = httpx.Client(timeout=1.5)  # persistent keep-alive pool (avoids socket churn on Windows)
         psutil.cpu_percent(None)  # prime the CPU meter
         threading.Thread(target=self._watch_gemini, daemon=True).start()
 
@@ -137,7 +143,7 @@ class Api:
 
     def _get(self, url: str, timeout=1.0):
         try:
-            return httpx.get(url, timeout=timeout).json()
+            return self._http.get(url, timeout=timeout).json()
         except Exception:
             return None
 
@@ -181,9 +187,11 @@ class Api:
     def _status(self):
         from cyno import keys as keys_mod, wake as wake_mod
 
-        state = self._get(f"{self._base()}/api/state")
-        stats = self._get(f"{self._base()}/api/stats") if state else None
-        wake_info = self._get(f"{self._base()}/api/wake") if state else None
+        summary = self._get(f"{self._base()}/api/control-summary")
+        state = summary.get("state") if summary else None
+        stats = summary.get("stats") if summary else None
+        wake_info = summary.get("wake") if summary else None
+        keys_info = summary.get("keys") if summary else None
         if wake_info is None:
             wake_info = {
                 "settings": wake_mod.load_settings(),
@@ -192,7 +200,6 @@ class Api:
                 "model": envfile.read().get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
                 "mic": {"rms": 0.0, "gate": wake_mod.load_settings()["mic_gate"], "passed": False, "source": "idle", "active": False},
             }
-        keys_info = self._get(f"{self._base()}/api/keys") if state else None
         if keys_info is None:
             keys_mod.reload_from_env()
             keys_info = keys_mod.status_snapshot()
@@ -262,10 +269,25 @@ class Api:
         if not self._owned_running():
             return {"ok": True}
         self._stopping = True
+        try:
+            parent = psutil.Process(self._proc.pid)
+            children = parent.children(recursive=True)
+            for child in children:
+                try:
+                    child.terminate()
+                except psutil.Error:
+                    pass
+        except psutil.Error:
+            children = []
         self._proc.terminate()
         try:
-            self._proc.wait(timeout=8)
+            self._proc.wait(timeout=6)
         except subprocess.TimeoutExpired:
+            for child in children:
+                try:
+                    child.kill()
+                except psutil.Error:
+                    pass
             self._proc.kill()
         self._proc = None
         self._started_at = None
@@ -739,6 +761,10 @@ class Api:
 
     def shutdown(self):
         self.stop_server()
+        try:
+            self._http.close()
+        except Exception:
+            pass
 
 
 ASSETS = Path(__file__).resolve().parent / "assets"

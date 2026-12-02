@@ -640,7 +640,7 @@
           if (ws !== wakeWs) return;
           try {
             wakeSrc = audioCtx.createMediaStreamSource(stream);
-            wakeNode = audioCtx.createScriptProcessor(2048, 1, 1);
+            wakeNode = audioCtx.createScriptProcessor(4096, 1, 1);  // ~85 ms chunks: halves main-thread CPU & WS overhead
             wakeGain = audioCtx.createGain();
             wakeGain.gain.value = 0;  // silent sink so mic never feeds back to speakers
             wakeNode.onaudioprocess = (ev) => {
