@@ -37,9 +37,26 @@
     else if (isOpen() && !current) menu();
   }
 
-  // ---------- shell ----------
-  let activeCleanup = null;  // stops a running game loop (Cyno Run) when its screen goes away
+  // ---------- shell & live UI state tracker ----------
+  let activeCleanup = null;  // stops a running game loop / listeners when its screen goes away
+  let lastAckTs = 0;
   function endActive() { if (activeCleanup) { const f = activeCleanup; activeCleanup = null; f(); } }
+  function reportUi(ackTs) {
+    if (ackTs && ackTs > lastAckTs) lastAckTs = ackTs;
+    const screen = mini ? 'minimised' : !isOpen() ? 'home' : !current ? 'menu' : 'game';
+    const payload = {
+      screen,
+      game_id: current ? current.id : null,
+      minimised: Boolean(mini),
+      ack_ts: lastAckTs,
+    };
+    fetch('/api/chest-ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {});
+  }
+  function stopServerWordChainIfNeeded(nextId) {
+    if (state.wordchain && state.wordchain.active && nextId !== 'wordchain') {
+      fetch('/api/wordchain/stop', { method: 'POST' }).catch(() => {});
+    }
+  }
   function shell(title, withTimer) {
     clearMini();  // a new game screen replaces one that was moved aside
     endActive();
@@ -58,6 +75,7 @@
     root.classList.remove('hidden');
     $('gClose').onclick = close;
     if ($('gBack')) $('gBack').onclick = menu;
+    reportUi();
     return $('gBody');
   }
 
@@ -89,10 +107,12 @@
     stopClock();
     clearMini();
     endActive();
+    stopServerWordChainIfNeeded(null);
     setPlaying(false);
     current = null;
     root.classList.add('hidden');
     root.innerHTML = '';
+    reportUi();
   }
 
   function react(expression) {  // the face smiles on a win, if Cynobot isn't busy talking
@@ -104,10 +124,10 @@
 
   // ---------- menu ----------
   function menu() {
+    stopServerWordChainIfNeeded(null);
     current = null;
     const body = shell('Games', false);
-    const online = state.voice_mode !== 'OFFLINE';
-    const tiles = cfg.games.filter((g) => !g.voice || online);
+    const tiles = cfg.games;
     body.innerHTML = `<div class="g-menu">${tiles.map((g, i) => `
       <button class="g-tile" data-game="${g.id}" style="animation-delay:${i * 0.05}s">
         ${GAME_ICON[g.id] ? svg(GAME_ICON[g.id]) : ''}<b>${esc(g.title)}</b><span>${esc(g.about)}</span><em>${g.voice ? 'Play by voice' : 'Tap to play'}</em>
@@ -118,6 +138,7 @@
 
   function start(id) {
     if (!game(id)) return menu();
+    stopServerWordChainIfNeeded(id);
     current = { id, level: '' };
     GAMES[id]();
   }
@@ -249,6 +270,7 @@
             board.style.gridTemplateColumns = `repeat(${n}, 1fr)`; board.style.gridTemplateRows = `repeat(${n}, 1fr)`;
           };
           fit(); window.addEventListener('resize', fit);
+          activeCleanup = () => window.removeEventListener('resize', fit);
           let order = shuffle([...Array(n * n).keys()]);
           while (order.every((v, i) => v === i)) order = shuffle(order);
           let pick = null, began = Date.now(), solved = false;
@@ -340,46 +362,41 @@
       });
     },
 
-    // ---------- Word Chain (voice) ----------
+    // ---------- Word Chain (voice, driven by deterministic server engine) ----------
     wordchain() {
       const body = shell('Word Chain', true);
-      current.chain = []; current.botWord = ''; current.caption = state.last_spoken_text || '';
-      current.onTimeUp = () => { const s = Math.max(0, current.chain.filter((w) => w.me).length); finish(s || null, "Time's up!", s ? 'Well played!' : 'Say "Word Chain" any time to play again.'); };
+      current.onTimeUp = () => {
+        const s = (state.wordchain && state.wordchain.score) || 0;
+        fetch('/api/wordchain/stop', { method: 'POST' }).catch(() => {});
+        finish(s || null, "Time's up!", s ? 'Well played!' : 'Say "Word Chain" any time to play again.');
+      };
+      // Start the server-side Word Chain engine immediately (so tapping the tile works with zero delay!).
+      if (!(state.wordchain && state.wordchain.active)) {
+        fetch('/api/wordchain/start', { method: 'POST' }).catch(() => {});
+      }
       if (state.voice_status !== 'LIVE' && window.CynoChest) window.CynoChest.startVoice();
       drawChain(body);
       startClock(true, true);
     },
   };
 
-  // Word Chain follows the conversation: Cynobot answers "Robot. Your letter is T."
-  const TURN = /^\W*([A-Za-z]{2,})\W+your letter is\W*([A-Za-z])\b/i;
+  // Word Chain UI renders directly from authoritative server state (state.wordchain).
   function drawChain(body) {
-    const c = current;
-    if (!c.botWord) {
-      body.innerHTML = `<div class="g-sub">${state.voice_status === 'LIVE' ? 'Cynobot is listening' : 'Starting the conversation…'}</div>
-        <div class="g-big">Say “Let's play Word Chain”</div>
-        <div class="g-sub">Cynobot says a word. You say a word that starts with its last letter.</div>`;
+    if (!body) return;
+    const wc = state.wordchain || {};
+    if (!wc.bot_word) {
+      body.innerHTML = `<div class="g-sub">${state.voice_status === 'LIVE' ? 'Starting Word Chain…' : 'Connecting voice…'}</div>
+        <div class="g-big">Get ready to play Word Chain!</div>
+        <div class="g-sub">Cynobot says a word. Say a real English word starting with its last letter.</div>`;
       return;
     }
-    const words = c.chain.filter((w) => w.me).length;
-    body.innerHTML = `<div class="g-sub">Cynobot's word</div><div class="g-word">${esc(c.botWord)}</div>
-      <div class="g-big">Your letter is <span class="g-letter">${esc(c.letter)}</span></div>
-      <div class="g-chain">${c.chain.slice(-14).map((w) => `<span class="${w.me ? 'me' : ''}">${esc(w.word)}</span>`).join('')}</div>
-      <div class="g-sub">${words ? `${words} ${words === 1 ? 'word' : 'words'} so far` : 'Your turn!'}</div>`;
-  }
-  function followChain() {
-    const c = current, text = state.last_spoken_text || '';
-    if (text === c.caption) { if (!c.botWord) drawChain($('gBody')); return; }
-    c.caption = text;
-    const m = TURN.exec(text);
-    if (!m || m[1].toLowerCase() === c.botWord) return;
-    if (c.botWord) {  // Cynobot accepted the visitor's word and answered with a new one
-      const said = (state.user_text || '').replace(/[^A-Za-z\s'-]/g, ' ').trim().split(/\s+/).pop() || '';
-      if (said) c.chain.push({ word: said.toLowerCase(), me: true });
-    }
-    c.botWord = m[1].toLowerCase(); c.letter = m[2];
-    c.chain.push({ word: c.botWord, me: false });
-    drawChain($('gBody'));
+    const words = wc.score || 0;
+    const chain = wc.chain || [];
+    const feedback = wc.last_feedback || (words ? `${words} ${words === 1 ? 'word' : 'words'} so far` : 'Your turn!');
+    body.innerHTML = `<div class="g-sub">Cynobot's word</div><div class="g-word">${esc(wc.bot_word)}</div>
+      <div class="g-big">Your letter is <span class="g-letter">${esc(wc.expected_letter)}</span></div>
+      <div class="g-chain">${chain.slice(-14).map((w) => `<span class="${w.by === 'me' ? 'me' : ''}">${esc(w.word)}</span>`).join('')}</div>
+      <div class="g-sub">${esc(feedback)} · ${words} ${words === 1 ? 'word' : 'words'} · Say “hint” or “stop” anytime</div>`;
   }
 
   // ---------- the head screen follows the game ----------
@@ -400,12 +417,11 @@
   // ---------- a question mid-game ----------
   // When the visitor asks Cynobot something during a game, the game steps aside (its clock
   // paused) so the answer, card and QR code show properly. A button brings it back, and it
-  // returns by itself a little while after Cynobot finishes, or when the visitor says
-  // "back to the game".
-  const AUTO_RESUME_SECS = 20;
-  let mini = null;            // { left, title } while the game is moved aside
+  // returns by itself after Cynobot finishes, or when the visitor says "back to the game".
+  const AUTO_RESUME_SECS = 12;
+  let mini = null;            // { left, title, mode } while the game is moved aside
   let resumeAt = 0, miniTicker = null;
-  let questionPending = false, requestText = null;  // what the visitor said when asking for a game
+  let questionPending = false, requestText = null;
   const pill = document.createElement('button');
   pill.className = 'g-mini hidden';
   pill.id = 'gMini';
@@ -422,12 +438,14 @@
     };
     stopClock();
     if (current && current.onPause) current.onPause();
+    if (current && current.id === 'wordchain') fetch('/api/wordchain/pause', { method: 'POST' }).catch(() => {});
     setPlaying(false);
     root.classList.add('hidden');  // the game stays as it was underneath; only hidden
     resumeAt = 0;
     drawPill();
     pill.classList.remove('hidden');
     miniTicker = setInterval(miniTick, 500);
+    reportUi();
   }
   function resume() {
     if (!mini) return;
@@ -437,7 +455,9 @@
     lastTouch = Date.now();
     startClock(m.mode.limited, m.mode.voiceGame, m.left);
     if (current && current.onResume) current.onResume();
+    if (current && current.id === 'wordchain') fetch('/api/wordchain/resume', { method: 'POST' }).catch(() => {});
     setPlaying(true);
+    reportUi();
   }
   function clearMini() {
     mini = null; resumeAt = 0;
@@ -455,25 +475,32 @@
     if (!mini) return;
     const busy = state.expression === 'THINKING' || state.expression === 'SPEAKING';
     if (busy) resumeAt = 0;                                   // still answering: wait
-    else if (!resumeAt) resumeAt = Date.now() + AUTO_RESUME_SECS * 1000;  // answer done: start the countdown
+    else if (!resumeAt) resumeAt = Date.now() + AUTO_RESUME_SECS * 1000;  // answer done: start countdown
     if (resumeAt && Date.now() >= resumeAt) { resume(); return; }
     drawPill();
   }
-  // A question is pending when the visitor says something that is not a game command; the game
-  // steps aside once Cynobot starts answering it.
+  // A question is pending when the visitor asks something that is not a game command or Word Chain move;
+  // the game steps aside as soon as Cynobot starts answering or shows a campus card.
   function watchQuestion(prev, s) {
-    const said = s.user_text || '';
-    if (said && said !== (prev.user_text || '')) {
-      const wordChainMove = current && current.id === 'wordchain' && said.trim().split(/\s+/).length < 4;
-      const sameTurnAsRequest = requestText != null && said.startsWith(requestText);  // "let's play riddles… please"
-      questionPending = !wordChainMove && !sameTurnAsRequest;
+    const said = (s.user_text || '').trim();
+    const wcActive = Boolean(current && current.id === 'wordchain' && s.wordchain && s.wordchain.active && !s.wordchain.paused);
+    if (said && said !== (prev.user_text || '').trim()) {
+      const sameTurnAsRequest = Boolean(requestText && said.startsWith(requestText));
+      questionPending = !wcActive && !sameTurnAsRequest;
       if (mini) resumeAt = 0;  // another question while the game is aside: keep it aside
     }
-    if (s.expression === 'SPEAKING' && prev.expression !== 'SPEAKING' && questionPending) {
-      questionPending = false;
-      if (s.voice_status === 'LIVE') minimise();
+    // Clear requestText once Cynobot finishes answering that game command.
+    if (requestText && s.expression === 'IDLE' && prev.expression === 'SPEAKING') {
+      requestText = null;
     }
-    if (mini && s.session_end === 'idle' && s.voice_status === 'OFFLINE') close();  // the visitor walked away
+    // Minimise even if SPEAKING arrived before TranscriptionFrame, OR if a campus card appeared!
+    if (isOpen() && !wcActive && ((questionPending && s.voice_status === 'LIVE' && (s.expression === 'SPEAKING' || Boolean(s.card))) || (Boolean(s.card) && !prev.card))) {
+      questionPending = false;
+      minimise();
+    }
+    if (s.voice_status === 'OFFLINE') questionPending = false;
+    // Never kill a paused game after single_turn; only close on idle if the visitor actually walked away.
+    if (mini && s.session_end === 'idle' && s.voice_status === 'OFFLINE' && Date.now() - lastTouch > 30000) close();
   }
 
   // ---------- wiring ----------
@@ -487,18 +514,38 @@
         lastRequest = req.ts;
         // Ignore a request left over from before this page loaded.
         if (cfg && cfg.enabled && req.ts > loadedAt - 3000) {
-          requestText = s.user_text || ''; questionPending = false;
-          if (mini && (req.id === 'resume' || req.id === 'menu' || (current && req.id === current.id))) resume();
-          else if (req.id === 'resume') { if (!isOpen()) menu(); }
-          else (req.id === 'menu' ? menu() : start(req.id));
+          requestText = (s.user_text || '').trim() || null;
+          questionPending = false;
+          if (req.id === 'close') {
+            close();
+          } else if (req.id === 'minimise') {
+            minimise();
+          } else if (req.id === 'wordchain_finish') {
+            if (mini) resume();
+            if (current && current.id === 'wordchain') {
+              const sc = req.score != null ? req.score : ((s.wordchain && s.wordchain.score) || 0);
+              finish(sc || null, 'Well played!', 'Say "Word Chain" any time to play again.');
+            }
+          } else if (req.id === 'resume') {
+            if (mini) resume();
+            else if (!isOpen()) menu();
+          } else if (req.id === 'menu') {
+            menu();
+          } else if (mini && current && current.id === req.id) {
+            resume();
+          } else {
+            start(req.id);
+          }
+          reportUi(req.ts);
         }
       }
       watchQuestion(prev, s);
-      if (current && current.id === 'wordchain' && $('gBody') && current.chain) followChain();
+      if (current && current.id === 'wordchain' && $('gBody')) drawChain($('gBody'));
     },
   };
   $('btnGames').addEventListener('click', () => { if (mini) resume(); else if (cfg && cfg.enabled) menu(); });
   ['pointerdown', 'keydown'].forEach((ev) => root.addEventListener(ev, () => { lastTouch = Date.now(); }));
   loadConfig();
   setPlaying(false);  // a page reloaded mid-game: the face stops watching
+  reportUi();
 })();

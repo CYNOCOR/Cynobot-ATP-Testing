@@ -291,6 +291,60 @@ async def reload_games():
     return {"ok": True}
 
 
+@app.post("/api/chest-ui")
+async def post_chest_ui(body: dict):
+    """Chest screen reports its live UI state and acknowledges game_requests so nothing is silently missed."""
+    cur = dict(bus.state.get("chest_ui") or {})
+    for k in ("screen", "game_id", "minimised", "card_title", "ack_ts"):
+        if k in body:
+            cur[k] = body[k]
+    await bus.update(chest_ui=cur)
+    return {"ok": True, "chest_ui": cur}
+
+
+# ---- deterministic Word Chain endpoints (synced between chest screen and voice pipeline) ----
+
+
+@app.post("/api/wordchain/start")
+async def wordchain_start():
+    from cyno.voice import start_wordchain_round
+
+    res = await start_wordchain_round(bus, speak=bus.state.get("voice_status") == "LIVE")
+    return res["state"]
+
+
+@app.post("/api/wordchain/pause")
+async def wordchain_pause():
+    from cyno.voice import wordchain_session
+
+    wordchain_session.pause()
+    state = wordchain_session.snapshot()
+    await bus.update(wordchain=state)
+    return state
+
+
+@app.post("/api/wordchain/resume")
+async def wordchain_resume():
+    from cyno.voice import queue_wordchain_speech, wordchain_session
+
+    res = wordchain_session.resume()
+    state = wordchain_session.snapshot()
+    await bus.update(wordchain=state)
+    if res and bus.state.get("voice_status") == "LIVE":
+        await queue_wordchain_speech(res["say"])
+    return state
+
+
+@app.post("/api/wordchain/stop")
+async def wordchain_stop():
+    from cyno.voice import wordchain_session
+
+    wordchain_session.stop()
+    state = wordchain_session.snapshot()
+    await bus.update(wordchain=state)
+    return state
+
+
 # ---- mic / speaker / camera choice ----
 
 

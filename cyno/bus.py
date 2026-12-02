@@ -25,6 +25,8 @@ DEFAULT_STATE = {
     "session_end": None,  # "idle" | "single_turn" when Cyno returns to standby
     "wake_status": "OFF",  # OFF | LOADING | LISTENING | TRIGGERED
     "wake_last": None,  # {"phrase": str, "ts": int}
+    "chest_ui": {"screen": "home", "game_id": None, "minimised": False, "card_title": None, "ack_ts": 0},
+    "wordchain": {"active": False, "paused": False, "bot_word": "", "expected_letter": "", "chain": [], "score": 0, "last_feedback": "", "last_heard": "", "status": "idle"},
 }
 
 

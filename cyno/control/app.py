@@ -31,7 +31,39 @@ UI = Path(__file__).resolve().parent / "ui.html"
 PREFS = ROOT / ".cyno-control.json"
 IS_WIN = platform.system() == "Windows"
 
-GEMINI_VOICES = ["Aoede", "Puck", "Charon", "Kore", "Fenrir"]
+# All 30 Google Gemini Live HD native audio prebuilt voices (value, human label).
+GEMINI_VOICES = [
+    {"value": "Aoede", "label": "Aoede — Breezy, natural (Female)"},
+    {"value": "Sulafat", "label": "Sulafat — Warm, welcoming (Female)"},
+    {"value": "Zephyr", "label": "Zephyr — Bright, clear (Female)"},
+    {"value": "Puck", "label": "Puck — Upbeat, lively (Male)"},
+    {"value": "Achird", "label": "Achird — Friendly (Male)"},
+    {"value": "Kore", "label": "Kore — Firm, confident (Female)"},
+    {"value": "Charon", "label": "Charon — Informative (Male)"},
+    {"value": "Fenrir", "label": "Fenrir — Excitable, expressive (Male)"},
+    {"value": "Leda", "label": "Leda — Youthful (Female)"},
+    {"value": "Orus", "label": "Orus — Firm (Male)"},
+    {"value": "Callirrhoe", "label": "Callirrhoe — Easy-going (Female)"},
+    {"value": "Autonoe", "label": "Autonoe — Bright (Female)"},
+    {"value": "Enceladus", "label": "Enceladus — Breathy (Male)"},
+    {"value": "Iapetus", "label": "Iapetus — Clear (Male)"},
+    {"value": "Umbriel", "label": "Umbriel — Easy-going (Male)"},
+    {"value": "Algieba", "label": "Algieba — Smooth (Male)"},
+    {"value": "Despina", "label": "Despina — Smooth (Female)"},
+    {"value": "Erinome", "label": "Erinome — Clear (Female)"},
+    {"value": "Algenib", "label": "Algenib — Gravelly (Male)"},
+    {"value": "Rasalgethi", "label": "Rasalgethi — Informative narrator (Male)"},
+    {"value": "Laomedeia", "label": "Laomedeia — Upbeat (Female)"},
+    {"value": "Achernar", "label": "Achernar — Soft (Female)"},
+    {"value": "Alnilam", "label": "Alnilam — Confident (Male)"},
+    {"value": "Schedar", "label": "Schedar — Even, steady (Male)"},
+    {"value": "Gacrux", "label": "Gacrux — Mature (Female)"},
+    {"value": "Pulcherrima", "label": "Pulcherrima — Forward (Male)"},
+    {"value": "Zubenelgenubi", "label": "Zubenelgenubi — Casual (Male)"},
+    {"value": "Vindemiatrix", "label": "Vindemiatrix — Gentle (Female)"},
+    {"value": "Sadachbia", "label": "Sadachbia — Lively (Male)"},
+    {"value": "Sadaltager", "label": "Sadaltager — Knowledgeable (Male)"},
+]
 WAKE_MODELS = ["tiny.en", "base.en"]
 
 # (key, default) for every setting shown in the app, besides the API key.

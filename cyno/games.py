@@ -184,33 +184,86 @@ def public_config(online: bool) -> dict:
     }
 
 
-# ---- voice: opening games and playing Word Chain ----
+# ---- voice: opening, resuming, closing games and playing Word Chain ----
 
-# What a visitor might say -> which screen to open ("menu" = the games list).
+# What a visitor might say -> which screen action to perform ("menu", "resume", "close", or a game id).
 _VOICE = [
-    # Back to a game that was moved aside to answer a question (the chest opens the menu if none was).
-    ("resume", r"\b((go |get )?back to (the |my |our )?game|continue (the |my |our )?game|resume( the game)?|keep playing|carry on playing|let'?s continue)\b"),
-    ("wordchain", r"\bword\s?chain\b"),
-    ("degree", r"\b(find (my|your|a) degree|which (degree|course|programme|program) (suits|fits|is (right|best) for)|what should i study)\b"),
+    # Close / exit the current game back to home/conversation.
+    ("close", r"\b(close|exit|quit|leave|end|stop) (the |this |my |our )?(game|games|menu|quiz|puzzle|riddles?|word ?chain|cyno ?run)\b|\b(stop playing|close games|back to home)\b"),
+    # Back to a game that was moved aside to answer a question.
+    ("resume", r"\b((go |get |bring (it )?|take me )?back to (the |my |our )?(game|riddles?|memory( match)?|puzzle|degree( quiz)?|word ?chain|(cyno|sino|saino) ?run(ner)?)|bring (it|the game) back|continue (the |my |our )?game|resume( the game)?|unpause|keep playing|carry on playing|let'?s continue)\b"),
+    ("wordchain", r"\bword\s?chain\b|\bword game\b"),
+    ("degree", r"\b(find (my|your|a) degree|degree (quiz|match|finder|game)|which (degree|course|programme|program) (suits|fits|is (right|best) for)|what should i study)\b"),
     ("riddles", r"\b(riddles?|brain (puzzle|teaser|game)s?)\b"),
-    ("memory", r"\bmemory (match|game|cards?)\b"),
-    ("puzzle", r"\b(picture|jigsaw) puzzle\b"),
-    # "Cyno" is often heard as Sino, Psycho, Cyber or Signo.
-    ("runner", r"\b((cyno|sino|psycho|cyber|signo|sign o|saino) ?run(ner)?|robot (run|dash|runner|race)|running game|runner game|dino(saur)? game|jump(ing)? game)\b"),
-    # Any question about games shows the page with all of them.
-    ("menu", r"\bgames\b|\bpuzzles\b|\b(play|open|show|start|have|any|about|want|a|the|another)\b.{0,25}\bgame\b(?! plan)|\bgame (menu|please|time)\b|\bplay (something|with (me|you))\b"),
+    ("memory", r"\b(memory (match|game|cards?)|matching (game|cards?)|flip(ping)? cards?)\b"),
+    ("puzzle", r"\b((picture|jigsaw) puzzle|\bpuzzle\b)"),
+    # "Cyno" is often heard as Sino, Saino, Psycho, Cyber, Signo, or Cynox.
+    ("runner", r"\b((cyno|sino|saino|psycho|cyber|signo|sign o|cynox|sainox)[\s-]?run(ner)?|robot (run|dash|runner|race)|running game|runner game|dino(saur)? game|jump(ing)? game)\b"),
+    # Any general request for games opens the games menu.
+    ("menu", r"\b(show|open|all|more|other) games\b|\bgames\b|\bpuzzles\b|\b(play|open|show|start|have|any|about|want|a|the|another)\b.{0,25}\bgame\b(?! plan)|\bgame (menu|please|time)\b|\bplay (something|with (me|you))\b"),
 ]
+
+# What Cynobot ITSELF says when it promises a chest-screen action — safety net so the chest
+# NEVER fails to do something Cynobot claimed it just did!
+_BOT_OPEN_VERB = r"(?:is |are |'s |now )?(?:open|up|ready|shown|showing|on (?:my|the) (?:chest )?screen|launched|started)"
+_BOT_GAME_NAMES = [
+    ("wordchain", r"\bword\s?chain\b"),
+    ("degree", r"\bfind your degree\b|\bdegree (?:quiz|match)\b"),
+    ("riddles", r"\bbrain riddles?\b|\briddles?\b"),
+    ("memory", r"\bmemory match\b"),
+    ("puzzle", r"\bpicture puzzle\b"),
+    ("runner", r"\b(?:cyno|saino|sino)\s?run\b"),
+]
+_BOT_PROMISED_OPEN = re.compile(
+    r"\b(?:is (?:now )?open|it'?s open|open on (?:my|the) (?:chest )?screen|opened .{0,25}on (?:my|the)|"
+    r"pulled up|brought up|on my (?:chest )?screen (?:for you|now|right now)|here(?:'s| is) .{0,25}on my)\b",
+    re.I,
+)
+_BOT_PROMISED_MENU = re.compile(
+    r"\b(?:games?(?: menu| list)? (?:is|are) (?:now )?(?:open|up|on (?:my|the) (?:chest )?screen)|"
+    r"tap one (?:on my|to play)|opened the games|here are (?:the|my) games)\b",
+    re.I,
+)
+_BOT_PROMISED_RESUME = re.compile(
+    r"\b(?:back on (?:my|the) (?:chest )?screen|back to (?:your|the) game|resumed (?:your|the) game|brought (?:your|the) game back)\b",
+    re.I,
+)
+_BOT_PROMISED_CLOSE = re.compile(
+    r"\b(?:closed the game|exited the game|ended the game|game is closed|back to the home screen)\b",
+    re.I,
+)
 
 
 def voice_request(text: str, online: bool = True) -> str | None:
-    """'menu' or a game id if the visitor asked to play, else None."""
+    """'menu', 'resume', 'close', or a game id if the visitor asked for it, else None."""
     live = enabled_games(online)
     if not live:
         return None
-    text = text.lower()
+    text = " ".join((text or "").lower().split())
     for game, pattern in _VOICE:
-        if re.search(pattern, text) and (game in ("menu", "resume") or game in live):
+        if re.search(pattern, text) and (game in ("menu", "resume", "close") or game in live):
             return game
+    return None
+
+
+def bot_action(text: str, online: bool = True) -> str | None:
+    """Detect when Cynobot announced a chest-screen game action so we can guarantee it happened."""
+    live = enabled_games(online)
+    if not live or not text:
+        return None
+    t = " ".join(text.lower().split())
+    if _BOT_PROMISED_CLOSE.search(t):
+        return "close"
+    if _BOT_PROMISED_RESUME.search(t):
+        return "resume"
+    mentioned = [gid for gid, pat in _BOT_GAME_NAMES if gid in live and re.search(pat, t)]
+    # If Cynobot named multiple games together ("Brain Riddles, Memory Match, Cyno Run..."), that's the menu.
+    if len(mentioned) >= 2 and (_BOT_PROMISED_MENU.search(t) or _BOT_PROMISED_OPEN.search(t)):
+        return "menu"
+    if len(mentioned) == 1 and _BOT_PROMISED_OPEN.search(t):
+        return mentioned[0]
+    if _BOT_PROMISED_MENU.search(t):
+        return "menu"
     return None
 
 
@@ -222,25 +275,26 @@ def prompt_block(online: bool = True) -> str:
     names = ", ".join(GAMES[g][0] for g in live)
     out = f"""
 Games: visitors can play short games on your chest screen: {names}. When a visitor asks to play
-a game, asks about games, or asks for one of these by name, the screen shows it by itself. If they
-asked about games in general, the screen shows all of them: name the games in one short, cheerful
-sentence and invite them to tap one. If they asked for one game, just say it is open on your chest screen. Tap games are played by touch, so do not try to
-run them by voice, and do not read out puzzle answers. If someone seems bored or asks what you
-can do, you may mention the games.
-If a visitor asks you something while a game is open, answer it normally: the screen moves the game
-aside to show your answer, and the game comes back afterwards where they left it. If they ask to go
-back to the game, just say it is back on the screen.
+a game, asks about games, or asks for one of these by name, the chest screen opens it automatically.
+- If they asked about games in general, name the games in one short cheerful sentence and invite them
+  to tap one (say the games are open on your chest screen).
+- If they asked for one specific game, say that game's exact name is open on your chest screen.
+- Tap games are played by touch, so do not try to run them by voice, and do not read out puzzle answers.
+- Never claim you opened, resumed or closed a game unless the visitor actually asked for it.
+- If a visitor asks a question while a game is open, answer it normally: the screen pauses and moves
+  the game aside to show your answer, card and QR code, then returns afterwards. If they ask to go
+  back to the game, say it is back on your screen. If they ask to close or stop a game, say you closed the game.
 """
     if "wordchain" in live:
         out += """
-Word Chain is the one game you play by voice. When the visitor asks for Word Chain:
-- Start with one easy English word, then tell them their letter.
-- Each turn they say a word starting with the last letter of your word. If it does, and it was
-  not used before, answer with a new easy word that starts with the last letter of THEIR word.
-- Always answer in exactly this form and nothing else: "Robot. Your letter is T."
-- If their word starts with the wrong letter or was already used, kindly say so in a few words
-  and give them one more try with the same letter.
-- Use common, friendly words a child would know. Never use rude words or names of people.
-- Stop when they say stop or ask about something else, and tell them well played.
+Word Chain (strict rules):
+- A built-in Word Chain Engine tracks every word, letter and score.
+- Whenever you receive a message starting with [SYSTEM - WORD CHAIN ENGINE], speak ONLY the exact
+  short reply it tells you to say, warmly and naturally. NEVER change the word, NEVER change the
+  letter, NEVER invent extra words, and NEVER claim the visitor said a word that is not in that message.
+- If a visitor asks to play Word Chain and no engine message has arrived yet, just say warmly that
+  Word Chain is opening on your chest screen.
+- Never make up fake/nonsense words, never guess a word if you didn't clearly hear one, and never
+  accept a word that starts with the wrong letter.
 """
     return out
