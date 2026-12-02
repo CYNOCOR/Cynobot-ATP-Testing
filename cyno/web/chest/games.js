@@ -271,6 +271,7 @@
           };
           fit(); window.addEventListener('resize', fit);
           activeCleanup = () => window.removeEventListener('resize', fit);
+          activeCleanup = () => window.removeEventListener('resize', fit);
           let order = shuffle([...Array(n * n).keys()]);
           while (order.every((v, i) => v === i)) order = shuffle(order);
           let pick = null, began = Date.now(), solved = false;
