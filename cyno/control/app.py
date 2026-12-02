@@ -224,6 +224,8 @@ class Api:
     # ---------- server ----------
 
     def _server_cmd(self) -> list[str]:
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--server"]
         return [sys.executable, "-m", "cyno.server"]
 
     def start_server(self):
