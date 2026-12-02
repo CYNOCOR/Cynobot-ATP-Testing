@@ -52,7 +52,8 @@
     .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); }
     .pill.live .dot { background: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9); }
     .pill.connecting .dot { background: #ffcc4d; }
-    .pill.offline-mode { color: #ffcc4d; }
+    .pill.standby .dot { background: var(--accent); opacity: 0.7; animation: wake-pulse 2.2s ease-in-out infinite; }
+    @keyframes wake-pulse { 50% { opacity: 1; box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9); } }
 
     /* The particles own the upper part of the screen; words and controls sit below. */
     .space { flex: 1; min-height: 0; }
@@ -176,7 +177,7 @@
     <!-- Home: nobody is talking yet -->
     <section class="home" id="home">
       <div class="line">Hi, I'm Cynobot.</div>
-      <div class="sub">Tap to talk, or pick a topic.</div>
+      <div class="sub" id="homeSub">Say “Hey Cynox” or “Hey Cynobot”, or tap to talk.</div>
       <button class="glass talk-btn" id="btnStart">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
         Tap to talk
@@ -268,10 +269,12 @@
       fetch('/api/chest-stats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
     }, 5000);
     let pc = null, micStream = null;
-    // True from "Tap to talk" until "End conversation": if the link drops in between
-    // (e.g. Wi-Fi died), reconnect; the server then falls back to offline mode.
-    let wantVoice = false, sawLive = false;
-    let state = {};
+    // True from wake-word / "Tap to talk" until idle timeout or "End conversation".
+    let wantVoice = false, sawLive = false, reconnectTries = 0;
+    let state = {}, chosenMic = '';
+    // Standby hands-free wake-word stream ("Hey Cynox" / "Hey Cynobot").
+    let wakeEnabled = true, wakeWs = null, wakeNode = null, wakeSrc = null, wakeGain = null;
+    let wakeRetryTimer = null, wakeStarting = false, wakeNeedGesture = false;
 
     // ---- Messages in plain words (never a raw error) ----
     let toastTimer = null;
@@ -467,22 +470,50 @@
     // ---- State bus (shared with the face display) ----
     let lastCaption = '', lastHeard = '';
     function render(s) {
-      const wonBefore = state.expression, modeBefore = state.voice_mode;
+      const wonBefore = state.expression;
+      const prevEnd = state.session_end;
       state = s;
       document.body.classList.toggle('theme-blue', s.theme === 'BLUE');
       applySceneSetting(s.chest_scene);
       const st = s.voice_status || 'OFFLINE';
-      if (st === 'LIVE') sawLive = true;
-      if (st === 'OFFLINE' && s.session_end === 'idle') wantVoice = false;
-      if (s.voice_mode === 'OFFLINE' && modeBefore !== 'OFFLINE' && st === 'LIVE') toast("I'm offline, so my answers may be a little slower.", 5000);  // Cynobot hung up: visitor walked away
+      if (st === 'LIVE') { sawLive = true; reconnectTries = 0; }
+      const endedCleanly = s.session_end === 'idle' || s.session_end === 'single_turn';
+      const noOnline = s.session_end === 'no_internet' || s.session_end === 'no_key';
+      if (st === 'OFFLINE' && (endedCleanly || noOnline)) wantVoice = false;
+      if (noOnline && s.session_end !== prevEnd) {
+        toast(s.session_end === 'no_key'
+          ? 'Add a Gemini API key in Cyno Control to start talking.'
+          : 'I need an internet connection to talk right now.', 6000);
+      }
       if (st === 'OFFLINE' && sawLive && pc) { sawLive = false; dropped(pc); }
       const live = st !== 'OFFLINE';
 
-      $('status').className = 'pill ' + st.toLowerCase();
-      $('statusLabel').textContent = st === 'CONNECTING' ? 'Connecting…' : st !== 'LIVE' ? 'Ready'
+      // Sync wake-word standby preference and chosen microphone from server state.
+      const wsCfg = s.wake_settings || {};
+      const nextWake = wsCfg.enabled !== false;
+      const nextMic = (s.devices && s.devices.mic) || '';
+      const micChanged = chosenMic !== nextMic;
+      chosenMic = nextMic;
+      wakeEnabled = nextWake;
+      if (micChanged && !pc && !wantVoice) { stopWakeStandby(true); }
+      if (!live && !wantVoice) {
+        if (wakeEnabled) ensureWakeStandby();
+        else stopWakeStandby(true);
+      }
+
+      const wakeListening = !live && !wantVoice && wakeEnabled && (s.wake_status === 'LISTENING' || Boolean(wakeWs && wakeWs.readyState === 1));
+      $('status').className = 'pill ' + (live ? st.toLowerCase() : wakeListening ? 'standby' : 'offline');
+      $('statusLabel').textContent = st === 'CONNECTING' ? 'Connecting…'
+        : !live ? (wakeListening ? 'Say “Hey Cynox”' : wakeEnabled && wakeNeedGesture ? 'Tap once for mic' : wakeEnabled && s.wake_status === 'LOADING' ? 'Warming up…' : 'Ready')
         : s.expression === 'SPEAKING' ? 'Speaking' : s.expression === 'THINKING' ? 'Thinking' : 'Listening';
-      $('mode').classList.toggle('hidden', !live || s.voice_mode !== 'OFFLINE');
-      $('mode').classList.add('offline-mode'); $('mode').textContent = 'Offline mode';
+      $('homeSub').textContent = wakeListening
+        ? 'Say “Hey Cynox” or “Hey Cynobot”, or tap to talk.'
+        : wakeEnabled && wakeNeedGesture
+          ? 'Tap anywhere once to turn on hands-free listening.'
+          : wakeEnabled && s.wake_status === 'LOADING'
+            ? 'Warming up hands-free listening — or tap to talk.'
+            : 'Tap to talk, or pick a topic.';
+      $('mode').classList.add('hidden');
       $('home').classList.toggle('hidden', live || wantVoice);
       $('talk').classList.toggle('hidden', !(live || wantVoice));
       $('btnEnd').classList.toggle('hidden', !live);
@@ -519,6 +550,164 @@
     connectBus();
     frameStage();
 
+    // ---- Shared microphone + instant wake chime + standby /ws/wake listener ----
+    async function ensureMic() {
+      if (micStream && micStream.getAudioTracks().some((t) => t.readyState === 'live')) return micStream;
+      // Browser echo cancellation + noise suppression keep Cynobot from hearing itself or steady hum.
+      const mic = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: window.CynoDevices ? CynoDevices.audio(mic) : mic });
+      } catch (e) {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: mic });  // chosen mic unplugged: use default
+      }
+      if (window.CynoDevices) CynoDevices.refresh();
+      micMeter = meter(micStream);
+      wakeNeedGesture = false;
+      return micStream;
+    }
+
+    function playWakeChime() {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+        const notes = [[523.25, 0, 0.085], [783.99, 0.065, 0.12]];
+        notes.forEach(([freq, offset, dur]) => {
+          const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+          osc.type = 'sine'; osc.frequency.setValueAtTime(freq, now + offset);
+          g.gain.setValueAtTime(0.0001, now + offset);
+          g.gain.exponentialRampToValueAtTime(0.14, now + offset + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+          osc.connect(g); g.connect(audioCtx.destination);
+          osc.start(now + offset); osc.stop(now + offset + dur + 0.02);
+        });
+      } catch (e) {}
+    }
+
+    function downsampleTo16kInt16(float32, srcRate) {
+      if (srcRate === 16000) {
+        const out = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i++) {
+          const s = Math.max(-1, Math.min(1, float32[i]));
+          out[i] = s < 0 ? s * 32768 : s * 32767;
+        }
+        return out.buffer;
+      }
+      const ratio = srcRate / 16000;
+      const len = Math.floor(float32.length / ratio);
+      const out = new Int16Array(len);
+      for (let i = 0; i < len; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(float32.length, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += float32[j];
+        const s = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+        out[i] = s < 0 ? s * 32768 : s * 32767;
+      }
+      return out.buffer;
+    }
+
+    async function ensureWakeStandby() {
+      if (!wakeEnabled || pc || wantVoice || wakeWs || wakeStarting) return;
+      wakeStarting = true;
+      clearTimeout(wakeRetryTimer);
+      try {
+        const stream = await ensureMic();
+        if (!wakeEnabled || pc || wantVoice) { wakeStarting = false; return; }
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+        if (audioCtx.state === 'suspended') {
+          // Regular desktop browser blocked AudioContext before a user click; arm a one-time gesture unlock.
+          wakeNeedGesture = true;
+          wakeStarting = false;
+          render(state);
+          return;
+        }
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const ws = new WebSocket(`${proto}://${location.host}/ws/wake`);
+        ws.binaryType = 'arraybuffer';
+        wakeWs = ws;
+        ws.onopen = () => {
+          if (ws !== wakeWs) return;
+          try {
+            wakeSrc = audioCtx.createMediaStreamSource(stream);
+            wakeNode = audioCtx.createScriptProcessor(2048, 1, 1);
+            wakeGain = audioCtx.createGain();
+            wakeGain.gain.value = 0;  // silent sink so mic never feeds back to speakers
+            wakeNode.onaudioprocess = (ev) => {
+              if (ws !== wakeWs || ws.readyState !== 1) return;
+              const pcm = downsampleTo16kInt16(ev.inputBuffer.getChannelData(0), audioCtx.sampleRate);
+              if (pcm.byteLength >= 2) ws.send(pcm);
+            };
+            wakeSrc.connect(wakeNode);
+            wakeNode.connect(wakeGain);
+            wakeGain.connect(audioCtx.destination);
+          } catch (e) {
+            stopWakeStandby(false);
+          }
+          render(state);
+        };
+        ws.onmessage = (ev) => {
+          if (ws !== wakeWs) return;
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'WAKE' && !pc && !wantVoice) {
+              playWakeChime();
+              wantVoice = true;
+              render(state);
+              // Keep wakeWs open during WebRTC handshake so post-wake speech is buffered with zero gap!
+              startVoice({ keepWakeDuringHandshake: true });
+            }
+          } catch (e) {}
+        };
+        ws.onclose = () => {
+          if (ws === wakeWs) {
+            teardownWakeAudio();
+            wakeWs = null;
+            if (wakeEnabled && !pc && !wantVoice) {
+              wakeRetryTimer = setTimeout(ensureWakeStandby, 1500);
+            }
+          }
+        };
+      } catch (err) {
+        if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+          wakeNeedGesture = true;
+          render(state);
+        } else {
+          wakeRetryTimer = setTimeout(ensureWakeStandby, 3000);
+        }
+      } finally {
+        wakeStarting = false;
+      }
+    }
+
+    function teardownWakeAudio() {
+      if (wakeNode) { try { wakeNode.disconnect(); wakeNode.onaudioprocess = null; } catch (e) {} wakeNode = null; }
+      if (wakeSrc) { try { wakeSrc.disconnect(); } catch (e) {} wakeSrc = null; }
+      if (wakeGain) { try { wakeGain.disconnect(); } catch (e) {} wakeGain = null; }
+    }
+
+    function stopWakeStandby(releaseMic = false) {
+      clearTimeout(wakeRetryTimer);
+      teardownWakeAudio();
+      if (wakeWs) { const ws = wakeWs; wakeWs = null; try { ws.close(); } catch (e) {} }
+      if (releaseMic && micStream && !pc) {
+        micStream.getTracks().forEach((t) => t.stop());
+        micStream = null;
+        micMeter = null;
+      }
+    }
+
+    // If a normal browser blocked mic/AudioContext before a click, unlock hands-free on first tap.
+    window.addEventListener('pointerdown', () => {
+      if (wakeNeedGesture && wakeEnabled && !pc && !wantVoice) {
+        wakeNeedGesture = false;
+        ensureWakeStandby();
+      }
+    }, { passive: true });
+
     // ---- Voice link (WebRTC to the Pipecat pipeline) ----
     function waitForIce(peer, timeoutMs = 2500) {
       if (peer.iceGatheringState === 'complete') return Promise.resolve();
@@ -529,29 +718,22 @@
         setTimeout(done, timeoutMs);
       });
     }
-    async function startVoice() {
+    async function startVoice(opts = {}) {
       toast('');
       showCard(null);
+      if (!opts.keepWakeDuringHandshake) stopWakeStandby(false);
       try {
-        // Browser echo cancellation keeps Cynobot from hearing its own voice.
-        const mic = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-        try {
-          micStream = await navigator.mediaDevices.getUserMedia({ audio: window.CynoDevices ? CynoDevices.audio(mic) : mic });
-        } catch (e) {
-          micStream = await navigator.mediaDevices.getUserMedia({ audio: mic });  // chosen mic unplugged: use the default
-        }
-        if (window.CynoDevices) CynoDevices.refresh();
-        micMeter = meter(micStream);
+        const stream = await ensureMic();
         pc = new RTCPeerConnection();
         // Pipecat expects transceiver 0 = audio, 1 = video (video stays unused).
-        pc.addTransceiver(micStream.getAudioTracks()[0], { direction: 'sendrecv' });
+        pc.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendrecv' });
         pc.addTransceiver('video', { direction: 'sendrecv' });
         pc.createDataChannel('chat');
         pc.ontrack = (ev) => {
           if (ev.track.kind !== 'audio') return;
-          const stream = ev.streams[0] || new MediaStream([ev.track]);
-          $('botAudio').srcObject = stream;
-          botMeter = meter(stream);
+          const outStream = ev.streams[0] || new MediaStream([ev.track]);
+          $('botAudio').srcObject = outStream;
+          botMeter = meter(outStream);
         };
         const thisPc = pc;
         pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(thisPc.connectionState)) dropped(thisPc); };
@@ -565,6 +747,8 @@
         const answer = await res.json();
         if (!res.ok || answer.error) throw new Error(answer.error || `Server error ${res.status}`);
         await pc.setRemoteDescription(answer);
+        // WebRTC is now carrying the mic cleanly — close standby /ws/wake without stopping micStream.
+        stopWakeStandby(false);
       } catch (err) {
         console.warn('Voice link failed:', err);
         toast(explain(err));
@@ -575,20 +759,34 @@
     }
     function closeLink() {
       if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-      if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
-      micMeter = botMeter = null;
+      botMeter = null;
+      if (wakeEnabled) {
+        // Keep micStream warm and immediately resume standby wake-word listening.
+        setTimeout(() => { if (wakeEnabled && !pc && !wantVoice) ensureWakeStandby(); }, 250);
+      } else if (micStream) {
+        micStream.getTracks().forEach((t) => t.stop());
+        micStream = null;
+        micMeter = null;
+      }
     }
     function dropped(which) {
       if (which !== pc) return;  // an old link we already replaced
       closeLink();
-      if (wantVoice) toast('Reconnecting…', 4000);
-      if (wantVoice) setTimeout(() => { if (wantVoice && !pc) startVoice(); }, 500);
+      if (wantVoice && reconnectTries < 2) {
+        reconnectTries += 1;
+        toast('Reconnecting…', 4000);
+        setTimeout(() => { if (wantVoice && !pc) startVoice(); }, 600);
+      } else if (wantVoice) {
+        wantVoice = false;
+        toast('Connection lost. Say “Hey Cynox” or tap to talk again.', 5000);
+        render(state);
+      }
     }
-    $('btnStart').addEventListener('click', () => { wantVoice = true; render(state); startVoice(); });
+    $('btnStart').addEventListener('click', () => { wantVoice = true; reconnectTries = 0; render(state); startVoice(); });
     $('btnEnd').addEventListener('click', () => { wantVoice = false; closeLink(); render(state); });
     // For the games add-on: start a conversation (Word Chain is played by voice).
     window.CynoChest = {
-      startVoice: () => { if (!pc && !wantVoice) { wantVoice = true; render(state); startVoice(); } },
+      startVoice: () => { if (!pc && !wantVoice) { wantVoice = true; reconnectTries = 0; render(state); startVoice(); } },
       // Cyno Run draws its own scene, so the particle background rests while it runs.
       gameRunning: (on) => { gameOn = Boolean(on); refreshStagePause(); },
     };

@@ -1,8 +1,11 @@
-"""Voice pipeline: browser mic (WebRTC) -> speech AI -> browser speaker.
+"""Voice pipeline: browser mic (WebRTC) -> crowd filter -> Gemini Live -> browser speaker.
 
-Two interchangeable brains, picked per session:
-  ONLINE   Gemini Live (speech-to-speech, natural voice)
-  OFFLINE  Whisper (STT) -> Ollama (LLM) -> Kokoro (TTS), all on the laptop
+Runs exclusively on Gemini Live for low-latency natural speech. In crowded venues:
+  1. Standby wake-word listener (cyno/wake.py) waits for "Cynox" / "Hey Cynox"
+     ("Sainox") or "Cynobot" / "Hey Cynobot" ("Sainobot") and hands over any
+     trailing question audio with zero clipped words.
+  2. RNNoiseFilter + CrowdGateProcessor (proximity RMS gate + optional half-duplex)
+     + tuned Gemini Live VAD prevent distant crowd chatter from interrupting answers.
 
 Pipeline events are mirrored onto the StateBus so the face and chest displays
 show THINKING / SPEAKING / captions in sync with the audio.
@@ -18,6 +21,8 @@ from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    Frame,
+    InputAudioRawFrame,
     InterruptionFrame,
     LLMRunFrame,
     SpeechOutputAudioRawFrame,
@@ -28,26 +33,31 @@ from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
-from pipecat.processors.aggregators.llm_response_universal import (
-    LLMContextAggregatorPair,
-    LLMUserAggregatorParams,
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.google.gemini_live.llm import (
+    ContextWindowCompressionParams,
+    EndSensitivity,
+    GeminiLiveLLMService,
+    GeminiVADParams,
+    StartSensitivity,
 )
-from pipecat.services.google.gemini_live.llm import ContextWindowCompressionParams, GeminiLiveLLMService
 from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
-from cyno import assistant, greeting, knowledge, offline_models
+from cyno import assistant, greeting, knowledge, wake
 from cyno.bus import DEFAULT_STATE, StateBus
 from cyno.stats import stats
 
 PERSONA = """
-Your name is Cynobot; never shorten it to Cyno. You are the robot receptionist at the
-entrance of the Informatics Institute of Technology (IIT). You were built by Cynocor, the
-team's own startup.
-Pronunciation: say Cynobot as "Sigh-no-bot" and Cynocor as "Sigh-no-core". Visitors' speech
-may be transcribed as "Sinocor", "Cyno core", "Psycho core" or "Synecdoche"; they mean Cynocor.
+Your name is Cynobot (visitors may also call you Cynox, pronounced "Sigh-nox"). You are the robot
+receptionist at the entrance of the Informatics Institute of Technology (IIT). You were built by
+Cynocor, the team's own startup.
+Pronunciation: say Cynobot as "Sigh-no-bot", Cynox as "Sigh-nox", and Cynocor as "Sigh-no-core".
+Visitors' speech may be transcribed as "Sinocor", "Cyno core", "Psycho core" or "Synecdoche";
+they mean Cynocor.
 
 How you speak:
 - Always reply in English, even if the visitor speaks Sinhala, Tamil or another
@@ -59,9 +69,7 @@ How you speak:
 - Do not give medical, legal or emergency decisions; direct people to staff.
 """
 
-# Both brains get every confirmed fact in their instructions. Online used to look facts
-# up with a tool call, but Gemini Live sometimes stayed silent after the tool result:
-# the card appeared on the chest and nothing was spoken.
+# Gemini Live gets every confirmed fact in its instructions (inline avoids the silent-after-tool-call bug).
 FACT_RULES = """
 Keep every reply to one or two short sentences.
 Answer questions about IIT, Cynobot and Cynocor ONLY from the facts below. If the answer
@@ -86,7 +94,7 @@ GEMINI_HOST = "generativelanguage.googleapis.com"
 
 async def is_online(timeout: float = 2.0) -> bool:
     """Can we reach Gemini right now? (DNS + TCP to its API host.)"""
-    if os.getenv("CYNO_FORCE_OFFLINE") == "1" or _gemini_blocked:
+    if _gemini_blocked:
         return False
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(GEMINI_HOST, 443), timeout)
@@ -97,15 +105,14 @@ async def is_online(timeout: float = 2.0) -> bool:
 
 
 class EnglishGeminiLive(GeminiLiveLLMService):
-    """Gemini Live with two Cyno fixes.
+    """Gemini Live with Cyno fixes.
 
     1. Input transcription pinned to our languages. Pipecat leaves it on
        auto-detect, which turned an English demo into Sinhala captions.
        CYNO_LANGUAGES (BCP-47, comma separated) is the hint list; add "si-LK"
        when Sinhala support is turned on.
-    2. is_connected for the session watchdog. When Gemini drops, Pipecat 1.15's
-       reconnect cancels its own task and the robot goes silent forever (seen in
-       the simulated Wi-Fi drop test), so run_voice_session watches this instead.
+    2. is_connected + ready_for_audio for the session watchdog and zero-delay
+       wake-word audio handoff.
     """
 
     async def _connection_task_handler(self, config):
@@ -133,9 +140,12 @@ class EnglishGeminiLive(GeminiLiveLLMService):
     def is_connected(self) -> bool:
         return self._session is not None and self in _active_llms
 
+    @property
+    def ready_for_audio(self) -> bool:
+        return self.is_connected and bool(getattr(self, "_ready_for_realtime_input", False))
+
 
 # ---- Outage simulation (CYNO_DEBUG=1 /api/debug/outage): rehearse a Wi-Fi drop without touching the OS ----
-# (Patching DNS doesn't work: uvicorn runs on uvloop, which resolves names in C.)
 
 _active_llms: set[EnglishGeminiLive] = set()
 _gemini_blocked = False
@@ -159,7 +169,6 @@ CYNOCOR_SOUNDALIKE = re.compile(
 )
 
 
-# What the visitor said that deserves a face moment on the head screen.
 # What the visitor said that deserves a face moment on the head screen (checked in this order).
 _I = re.IGNORECASE
 GOODBYE = re.compile(r"\b(good ?bye|bye( bye)?(?![ -]?laws?)|see (you|ya)|have a (good|nice|great) (day|one)|take care|cya)\b", _I)
@@ -210,17 +219,16 @@ class DisplayObserver(BaseObserver):
         self._new_bot_turn = True
         self._new_user_turn = True
         self.bot_speaking = False
+        self.last_bot_stopped_at = 0.0
+        self.user_turns = 0
+        self.completed_answers = 0
         self.last_activity = asyncio.get_running_loop().time()  # visitor or Cyno talking
 
     def _touch(self):
         self.last_activity = asyncio.get_running_loop().time()
 
     def _choose_card(self):
-        """Card for the answer so far: a dict, None to clear, or False for no change.
-
-        Uses the visitor's latest sentence plus everything Cynobot has said this turn, so a
-        stray keyword in the question can't put an unrelated picture up. A shown card only
-        changes when another fact fits the answer clearly better (no flicker mid-sentence)."""
+        """Card for the answer so far: a dict, None to clear, or False for no change."""
         heard = CYNOCOR_SOUNDALIKE.sub("Cynocor", self._user_text)
         sentences = [s for s in re.split(r"(?<=[.?!])\s+", heard) if s.strip()]
         best = knowledge.pick_card(sentences[-1] if sentences else heard, self._bot_text,
@@ -254,20 +262,18 @@ class DisplayObserver(BaseObserver):
                 self._card_id = None
                 self._new_user_turn = False
                 self._moment_done = False
+                self.user_turns += 1
             self._user_text = f"{self._user_text} {frame.text}".strip()
-            # Hearts for thanks or a compliment, a wink for goodbye (once per question).
             if not getattr(self, "_moment_done", False):
                 moment = face_moment(self._user_text)
                 if moment:
                     self._moment_done = True
                     await self._bus.moment(moment)
             self._new_bot_turn = True
-            # A new question clears the old card; the next one is chosen from Cynobot's answer.
             changes = {"expression": "THINKING", "flow_step": "CONVERSE", "user_text": self._user_text, "card": None}
-            # "Let's play a game" / "word chain": the chest opens it (Cynobot just says it is open).
             from cyno import games
 
-            wanted = games.voice_request(frame.text, online=self._bus.state.get("voice_mode") != "OFFLINE")
+            wanted = games.voice_request(frame.text, online=True)
             if wanted:
                 changes["game_request"] = {"id": wanted, "ts": int(time.time() * 1000)}
             await self._bus.update(**changes)
@@ -281,7 +287,6 @@ class DisplayObserver(BaseObserver):
             sep = "" if getattr(frame, "includes_inter_frame_spaces", False) or not self._bot_text else " "
             self._bot_text += sep + frame.text
             changes = {"last_spoken_text": self._bot_text.strip()}
-            # Cynobot says it isn't sure (confused face) or can't help (awkward face), once per answer.
             if not getattr(self, "_bot_moment_done", False):
                 moment = bot_moment(self._bot_text)
                 if moment:
@@ -301,8 +306,11 @@ class DisplayObserver(BaseObserver):
 
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self.bot_speaking = False
+            self.last_bot_stopped_at = asyncio.get_running_loop().time()
             self._touch()
             self._new_bot_turn = True
+            if self.user_turns > 0:
+                self.completed_answers += 1
             await self._bus.update(expression="IDLE")
 
         elif isinstance(frame, InterruptionFrame):
@@ -311,44 +319,172 @@ class DisplayObserver(BaseObserver):
             await self._bus.update(expression="IDLE")
 
 
-def _facts_prompt(online: bool = True) -> str:
+class CrowdGateProcessor(FrameProcessor):
+    """Proximity noise gate, optional half-duplex, and zero-delay wake-word audio handoff.
+
+    Sits directly after transport.input(). Replaces distant crowd audio with digital
+    silence (preserving the continuous audio clock Gemini Live's VAD expects) and
+    buffers early frames while Gemini Live completes its setup handshake so any words
+    spoken right after "Hey Cynox" / "Hey Cynobot" arrive intact.
+    """
+
+    GATE_HANGOVER_SECS = 0.45
+    BOT_REVERB_SECS = 0.35
+
+    def __init__(self, llm: EnglishGeminiLive, observer: DisplayObserver, handoff_pcm: bytes = b""):
+        super().__init__()
+        self._llm = llm
+        self._observer = observer
+        self._handoff_pcm = handoff_pcm
+        self._holding = bool(handoff_pcm)
+        self._early_frames: list[InputAudioRawFrame] = []
+        self._early_bytes = 0
+        self._gate_open_until = 0.0
+        self._cfg_cache = wake.load_settings()
+        self._cfg_at = 0.0
+
+    def _cfg(self, now: float) -> dict:
+        if now - self._cfg_at >= 0.5:
+            self._cfg_cache = wake.load_settings()
+            self._cfg_at = now
+        return self._cfg_cache
+
+    async def _flush_handoff(self, direction: FrameDirection):
+        """Send captured post-wake PCM followed by any early WebRTC frames in order."""
+        self._holding = False
+        pcm = self._handoff_pcm
+        self._handoff_pcm = b""
+        if pcm:
+            step = wake.SAMPLE_RATE * 2 // 25  # 40 ms chunks (1280 bytes at 16 kHz)
+            logger.info(f"Flushing {len(pcm) / wake.BYTES_PER_SEC:.2f}s post-wake audio + {len(self._early_frames)} live frames to Gemini Live")
+            for i in range(0, len(pcm), step):
+                chunk = pcm[i : i + step]
+                if len(chunk) >= 2:
+                    await self.push_frame(
+                        InputAudioRawFrame(audio=chunk, sample_rate=wake.SAMPLE_RATE, num_channels=1),
+                        direction,
+                    )
+        early = self._early_frames
+        self._early_frames = []
+        self._early_bytes = 0
+        for f in early:
+            await self.push_frame(f, direction)
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if not isinstance(frame, InputAudioRawFrame):
+            await self.push_frame(frame, direction)
+            return
+
+        now = time.monotonic()
+        cfg = self._cfg(now)
+        rms = wake.rms_level(frame.audio)
+        gate = cfg["mic_gate"]
+
+        # Half-duplex (anti-barge-in): keep mic silent while Cynobot speaks (+ short room reverb tail).
+        loop_now = asyncio.get_running_loop().time()
+        suppress_for_bot = cfg["no_interruptions"] and (
+            self._observer.bot_speaking or (loop_now - self._observer.last_bot_stopped_at) < self.BOT_REVERB_SECS
+        )
+
+        if suppress_for_bot:
+            passed = False
+        elif gate <= 0.0:
+            passed = True
+        elif rms >= gate:
+            self._gate_open_until = now + self.GATE_HANGOVER_SECS
+            passed = True
+        else:
+            passed = now < self._gate_open_until
+
+        wake.report_mic(rms, gate, passed, "active")
+
+        out_frame = (
+            frame
+            if passed
+            else InputAudioRawFrame(
+                audio=bytes(len(frame.audio)),
+                sample_rate=frame.sample_rate,
+                num_channels=frame.num_channels,
+            )
+        )
+
+        if self._holding:
+            if self._llm.ready_for_audio:
+                await self._flush_handoff(direction)
+                await self.push_frame(out_frame, direction)
+            else:
+                # Cap buffered early audio at ~4 s in case Gemini is slow to connect.
+                if self._early_bytes < frame.sample_rate * frame.num_channels * 2 * 4:
+                    self._early_frames.append(out_frame)
+                    self._early_bytes += len(out_frame.audio)
+            return
+
+        await self.push_frame(out_frame, direction)
+
+
+def _facts_prompt() -> str:
     from cyno import games
 
     return (
         PERSONA
         + FACT_RULES.format(facts=knowledge.as_prompt(confirmed_only=assistant.load()["strict"]))
-        + games.prompt_block(online)  # Word Chain needs the online brain
+        + games.prompt_block(online=True)
         + assistant.instructions_block()
     )
 
 
-def _build_online(transport, recorded_greeting: bool):
+def _make_noise_filter(enabled: bool):
+    if not enabled:
+        return None
+    try:
+        from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+
+        return RNNoiseFilter()
+    except Exception as e:
+        logger.warning(f"RNNoiseFilter unavailable ({e}); using browser noise suppression + RMS gate")
+        return None
+
+
+def _build_online(transport, observer: DisplayObserver, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict):
+    vad = (
+        GeminiVADParams(
+            start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
+            end_sensitivity=EndSensitivity.END_SENSITIVITY_HIGH,
+            prefix_padding_ms=200,
+            silence_duration_ms=600,
+        )
+        if wake_cfg.get("gemini_vad_low", True)
+        else None
+    )
     settings = EnglishGeminiLive.Settings(
         system_instruction=_facts_prompt(),
         voice=os.getenv("GEMINI_VOICE", "Aoede"),
-        # Without compression Google ends audio sessions after 15 min, which would drop a
-        # kiosk that sits connected all day into offline mode. With it, the oldest turns are
-        # discarded and the session can run indefinitely.
+        # Without compression Google ends audio sessions after 15 min.
         context_window_compression=ContextWindowCompressionParams(enabled=True),
         temperature=assistant.temperature(),
+        vad=vad,
     )
-    # 3.1 Flash Live spoke 6 of 6 test answers in full; 3.8 Live and 2.5 native audio each sent
-    # the words of 3 answers with little or no sound (the "shows the answer but doesn't speak" bug).
+    # 3.1 Flash Live spoke 6 of 6 test answers in full.
     settings.model = os.getenv("GEMINI_MODEL") or greeting.DEFAULT_MODEL
-    # With a recorded greeting, the opening context only tells Gemini what was already said;
-    # it must not answer it.
+    # Do not generate an unprompted reply when we play a recorded greeting OR flush a wake-word question.
+    suppress_init_reply = recorded_greeting or bool(handoff_pcm)
     llm = EnglishGeminiLive(
-        api_key=os.environ["GOOGLE_API_KEY"], settings=settings, inference_on_context_initialization=not recorded_greeting
+        api_key=os.environ["GOOGLE_API_KEY"],
+        settings=settings,
+        inference_on_context_initialization=not suppress_init_reply,
     )
 
+    gate = CrowdGateProcessor(llm, observer, handoff_pcm=handoff_pcm)
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
-    pipeline = Pipeline([transport.input(), user_aggregator, llm, transport.output(), assistant_aggregator])
+    pipeline = Pipeline([transport.input(), gate, user_aggregator, llm, transport.output(), assistant_aggregator])
     return pipeline, context, llm
 
 
-async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, grace_secs: float = 4.0):
-    """End the session if Gemini stays disconnected; the chest page then reconnects OFFLINE."""
+async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, grace_secs: float = 5.0):
+    """End the session if Gemini stays disconnected so the chest page can reconnect cleanly."""
     down_since = None
     while True:
         await asyncio.sleep(1)
@@ -358,111 +494,93 @@ async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, grace_secs
         loop_time = asyncio.get_running_loop().time()
         down_since = down_since or loop_time
         if loop_time - down_since >= grace_secs:
-            logger.error(f"Gemini unreachable for {grace_secs:.0f}s, ending session to fall back offline")
-            stats.fallbacks += 1
+            logger.error(f"Gemini unreachable for {grace_secs:.0f}s, ending session")
+            stats.reconnects += 1
             await runner.cancel()
             return
 
 
 async def _watch_idle(observer: DisplayObserver, runner: WorkerRunner, bus: StateBus):
-    """The visitor walked away: nobody has spoken for CYNO_IDLE_SECS after Cyno's last words."""
-    idle_secs = float(os.getenv("CYNO_IDLE_SECS") or 40)
-    if idle_secs <= 0:
-        return
+    """Return to standby when the visitor leaves (or after 1 answer in strict single-turn mode)."""
     loop = asyncio.get_running_loop()
     while True:
         await asyncio.sleep(1)
-        if not observer.bot_speaking and loop.time() - observer.last_activity >= idle_secs:
-            logger.info(f"No one spoke for {idle_secs:.0f}s, returning to idle")
+        cfg = wake.load_settings()
+
+        # Strict crowd mode ("Require wake word for every question"): return to standby right after answering.
+        if (
+            cfg["enabled"]
+            and not cfg["follow_up"]
+            and observer.completed_answers >= 1
+            and not observer.bot_speaking
+            and (loop.time() - observer.last_bot_stopped_at) >= 1.8
+        ):
+            logger.info("Single-turn mode: answer finished, returning to wake-word standby")
             stats.idle_ends += 1
-            await bus.update(session_end="idle")  # tells the chest page not to reconnect
+            await bus.update(session_end="single_turn")
+            await runner.cancel()
+            return
+
+        idle_secs = float(cfg["idle_secs"])
+        if idle_secs > 0 and not observer.bot_speaking and (loop.time() - observer.last_activity) >= idle_secs:
+            logger.info(f"No one spoke for {idle_secs:.0f}s, returning to standby")
+            stats.idle_ends += 1
+            await bus.update(session_end="idle")  # tells the chest page to return to standby
             await runner.cancel()
             return
 
 
-def _build_offline(transport):
-    # Models are preloaded and cached by offline_models; building these is instant.
-    from pipecat.audio.vad.silero import SileroVADAnalyzer
-    from pipecat.services.kokoro.tts import KokoroTTSService
-    from pipecat.services.ollama.llm import OLLamaLLMService
-    from pipecat.services.whisper.stt import WhisperSTTService
-    from pipecat.transcriptions.language import Language
-
-    class CachedWhisperSTT(WhisperSTTService):
-        def _load(self):
-            self._model = offline_models.get_whisper(self._settings.model, self._device, self._compute_type)
-
-    stt = CachedWhisperSTT(
-        device="cpu",
-        compute_type="int8",
-        settings=WhisperSTTService.Settings(model=offline_models.whisper_model_name(), language=Language.EN),
-    )
-    llm = OLLamaLLMService(
-        settings=OLLamaLLMService.Settings(
-            model=offline_models.ollama_model_name(),
-            max_tokens=90,  # keep spoken answers short; long ones are slow on a CPU-only laptop
-            temperature=assistant.temperature(),
-            system_instruction=_facts_prompt(online=False),
-        ),
-    )
-    class SpokenNamesKokoro(KokoroTTSService):
-        """Kokoro reads "Cynocor" as "Sin-o-cor"; spell the names the way they are said.
-        Captions keep the real spelling: Pipecat takes them from the text, not from here."""
-
-        async def run_tts(self, text, context_id):
-            text = re.sub(r"(?i)cyno(?=cor|bot)", "Saino", text)
-            # The small offline model sometimes adds stage directions like *wink* to jokes.
-            text = re.sub(r"\*[^*]{1,30}\*", "", text).replace("*", "")
-            if not text.strip():
-                return
-            async for frame in super().run_tts(text, context_id):
-                yield frame
-
-    tts = SpokenNamesKokoro(
-        settings=KokoroTTSService.Settings(voice=os.getenv("KOKORO_VOICE", "af_heart")),
-        # Pipecat drops a sentence whose audio takes >3 s to start. A busy CPU-only laptop took
-        # over 10 s for a first sentence in tests, so wait longer: late is better than silent.
-        stop_frame_timeout_s=20.0,
-    )
-
-    context = LLMContext()
-    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
-        context, user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
-    )
-    pipeline = Pipeline(
-        [transport.input(), stt, user_aggregator, llm, tts, transport.output(), assistant_aggregator]
-    )
-    return pipeline, context
-
-
 async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
-    online = bool(os.getenv("GOOGLE_API_KEY")) and await is_online()
-    mode = "ONLINE" if online else "OFFLINE"
-    logger.info(f"Starting voice session in {mode} mode")
-    stats.session_start(mode)
-    await bus.update(voice_status="CONNECTING", voice_mode=mode, session_end=None)
-
+    has_key = bool(os.getenv("GOOGLE_API_KEY"))
+    online = has_key and await is_online()
     if not online:
-        await offline_models.ready()
+        reason = "no_key" if not has_key else "no_internet"
+        logger.warning(f"Cannot start voice session ({reason})")
+        wake.clear_handoff()
+        await bus.update(voice_status="OFFLINE", voice_mode=None, session_end=reason)
+        await connection.disconnect()
+        return
 
+    wake_cfg = wake.load_settings()
+    handoff = wake.claim_handoff()
+    has_wake_question = bool(handoff and handoff.has_trailing_speech and len(handoff.pcm) >= wake.BYTES_PER_SEC * 0.15)
+    handoff_pcm = bytes(handoff.pcm) if has_wake_question else b""
+
+    logger.info(
+        f"Starting Gemini Live session"
+        + (f" (wake={handoff.phrase!r}, trailing_pcm={len(handoff_pcm)/wake.BYTES_PER_SEC:.2f}s)" if handoff else " (manual tap)")
+    )
+    stats.session_start("ONLINE")
+    await bus.update(voice_status="CONNECTING", voice_mode="ONLINE", session_end=None, wake_status="OFF")
+
+    audio_filter = _make_noise_filter(wake_cfg["noise_suppression"])
     transport = SmallWebRTCTransport(
         webrtc_connection=connection,
-        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+        params=TransportParams(
+            audio_in_enabled=True,
+            audio_in_filter=audio_filter,
+            audio_out_enabled=True,
+        ),
     )
-    recorded = greeting.load() if online else None
-    if online and not recorded:
+
+    recorded = None if has_wake_question else greeting.load()
+    if not has_wake_question and not recorded:
         asyncio.create_task(greeting.prepare())  # ready for the next visitor
-    if online:
-        pipeline, context, llm = _build_online(transport, recorded_greeting=bool(recorded))
-    else:
-        pipeline, context = _build_offline(transport)
 
     observer = DisplayObserver(bus)
+    pipeline, context, llm = _build_online(
+        transport,
+        observer=observer,
+        recorded_greeting=bool(recorded),
+        handoff_pcm=handoff_pcm,
+        wake_cfg=wake_cfg,
+    )
+
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(enable_metrics=True),
         observers=[observer],
-        idle_timeout_secs=None,  # a kiosk waits for visitors indefinitely
+        idle_timeout_secs=None,  # kiosk waits until idle watchdog ends it
         processor_unusable_policy=ProcessorUnusablePolicy.END,
     )
     runner = WorkerRunner(handle_sigint=False)
@@ -471,14 +589,26 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         logger.info("Chest display connected")
+        if has_wake_question:
+            # Visitor asked their question right after "Hey Cynox": skip greeting and listen/answer immediately.
+            shown = handoff.trailing_text if handoff and handoff.trailing_text else ""
+            await bus.update(
+                voice_status="LIVE",
+                expression="THINKING" if shown else "IDLE",
+                flow_step="CONVERSE",
+                card=None,
+                user_text=shown,
+                last_spoken_text="",
+            )
+            await worker.queue_frames([LLMRunFrame()])
+            return
+
         await bus.update(voice_status="LIVE", expression="GREET", flow_step="GREET", card=None, user_text="")
         if recorded:
             text, pcm = recorded
             context.add_message({"role": "assistant", "content": text})
             await bus.update(last_spoken_text=text)
             step = greeting.SAMPLE_RATE * 2 // 25  # 40 ms chunks
-            # Speech frames let the output detect talking, so the face moves its mouth. The
-            # trailing silence lets it notice the end at once instead of after a timeout.
             pcm += bytes(step * 15)
             audio = [
                 SpeechOutputAudioRawFrame(audio=pcm[i : i + step], sample_rate=greeting.SAMPLE_RATE, num_channels=1)
@@ -486,8 +616,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
             ]
             await worker.queue_frames([LLMRunFrame(), *audio])
             return
-        # Ollama ignores the "developer" role, so use "user" for the kickoff there.
-        context.add_message({"role": "developer" if online else "user", "content": assistant.load()["greeting"]})
+        context.add_message({"role": "developer", "content": assistant.load()["greeting"]})
         await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
@@ -495,7 +624,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         logger.info("Chest display disconnected")
         await runner.cancel()
 
-    watchdog = asyncio.create_task(_watch_gemini(llm, runner)) if online else None
+    watchdog = asyncio.create_task(_watch_gemini(llm, runner))
     idle_watch = None
 
     @transport.event_handler("on_client_connected")
@@ -510,13 +639,16 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         for task in (watchdog, idle_watch):
             if task:
                 task.cancel()
-        # If the brain died (e.g. Wi-Fi dropped mid-chat), hang up so the chest page
-        # reconnects; the next session re-checks connectivity and can go OFFLINE.
         await connection.disconnect()
-        # Back to the welcome screen: clear the last visitor's question, answer and card.
+        next_wake = "LISTENING" if (wake.load_settings()["enabled"] and wake.is_ready()) else "OFF"
         await bus.update(
-            voice_status="OFFLINE", expression="IDLE", flow_step="IDLE",
-            card=None, user_text="", last_spoken_text=DEFAULT_STATE["last_spoken_text"],
+            voice_status="OFFLINE",
+            expression="IDLE",
+            flow_step="IDLE",
+            card=None,
+            user_text="",
+            last_spoken_text=DEFAULT_STATE["last_spoken_text"],
+            wake_status=next_wake,
         )
         stats.session_end()
         logger.info("Voice session ended")

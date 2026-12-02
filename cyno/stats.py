@@ -7,8 +7,9 @@ from collections import deque
 class Stats:
     def __init__(self):
         self.started_at = time.time()
-        self.sessions = {"ONLINE": 0, "OFFLINE": 0}
-        self.fallbacks = 0  # online sessions ended by the Gemini watchdog
+        self.sessions = 0
+        self.wake_triggers = 0  # conversations started by wake word ("Cynox" / "Cynobot")
+        self.reconnects = 0  # sessions ended by the Gemini watchdog
         self.idle_ends = 0  # sessions ended because the visitor walked away
         self.turns = 0  # visitor questions heard
         self.kb_lookups = 0
@@ -17,8 +18,8 @@ class Stats:
         self._heard_at: float | None = None
         self._delays = deque(maxlen=20)  # seconds from visitor transcript to Cyno speaking
 
-    def session_start(self, mode: str):
-        self.sessions[mode] = self.sessions.get(mode, 0) + 1
+    def session_start(self, mode: str = "ONLINE"):
+        self.sessions += 1
         self.session_started_at, self.session_mode = time.time(), mode
 
     def session_end(self):
@@ -40,9 +41,9 @@ class Stats:
         delays = list(self._delays)
         return {
             "uptime_s": round(now - self.started_at),
-            "sessions_online": self.sessions.get("ONLINE", 0),
-            "sessions_offline": self.sessions.get("OFFLINE", 0),
-            "fallbacks": self.fallbacks,
+            "sessions": self.sessions,
+            "wake_triggers": self.wake_triggers,
+            "reconnects": self.reconnects,
             "idle_ends": self.idle_ends,
             "turns": self.turns,
             "kb_lookups": self.kb_lookups,

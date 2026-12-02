@@ -17,12 +17,14 @@ DEFAULT_STATE = {
     "expression": "IDLE",
     "eye_x": 0.0,
     "eye_y": 0.0,
-    "last_spoken_text": "Tap the screen to talk to Cynobot.",
+    "last_spoken_text": "Say \"Hey Cynox\" or tap the screen to talk.",
     "user_text": "",
     "card": None,  # {"title": str, "body": str} shown on the chest display
-    "voice_status": "OFFLINE",  # OFFLINE | CONNECTING | LIVE  (is a voice session running?)
-    "voice_mode": None,  # ONLINE (Gemini) | OFFLINE (local Whisper/Ollama/Kokoro)
-    "session_end": None,  # "idle" when Cyno hung up because the visitor walked away
+    "voice_status": "OFFLINE",  # OFFLINE | CONNECTING | LIVE  (is a Gemini Live session running?)
+    "voice_mode": None,  # ONLINE (Gemini Live)
+    "session_end": None,  # "idle" | "single_turn" when Cyno returns to standby
+    "wake_status": "OFF",  # OFF | LOADING | LISTENING | TRIGGERED
+    "wake_last": None,  # {"phrase": str, "ts": int}
 }
 
 
