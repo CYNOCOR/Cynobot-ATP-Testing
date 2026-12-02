@@ -189,8 +189,17 @@
     user-select: text; color: var(--ink-2);
   }
   .log .err { color: var(--ink); font-weight: 600; }
-  .bench { font: 12px/1.6 var(--mono); padding: 0 16px 16px; white-space: pre-wrap; color: var(--ink-2); user-select: text; }
-  .bench:empty { display: none; }
+
+  /* Live crowd noise gate meter */
+  .gate-ctl { display: flex; align-items: center; gap: 10px; }
+  .gate-ctl input[type="range"] { width: 140px; accent-color: var(--ink); }
+  .gate-val { font: 12px/1 var(--mono); color: var(--ink-2); min-width: 44px; text-align: right; }
+  .meter-wrap { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 14px; }
+  .meter-bar { position: relative; height: 10px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+  .meter-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--ink-3); transition: width 0.12s linear, background 0.15s; }
+  .meter-fill.pass { background: var(--accent, #22c55e); }
+  .meter-gate { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: 0.85; }
+  .meter-note { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-3); }
 
   .toolbar { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 0 0 8px; }
 
@@ -298,8 +307,8 @@
         <div class="card tile"><span class="tile-label">Brain</span><span class="tile-value" id="tMode">—</span><span class="tile-note" id="tModeNote">No conversation</span></div>
         <div class="card tile"><span class="tile-label">Reply delay</span><span class="tile-value" id="tDelay">—</span><span class="tile-note" id="tDelayNote">Average of last 20</span></div>
         <div class="card tile"><span class="tile-label">Questions heard</span><span class="tile-value" id="tTurns">0</span><span class="tile-note" id="tKb">0 campus lookups</span></div>
-        <div class="card tile"><span class="tile-label">Sessions</span><span class="tile-value" id="tSessions">0</span><span class="tile-note" id="tSessionsNote">0 online · 0 offline</span></div>
-        <div class="card tile"><span class="tile-label">Fallbacks to offline</span><span class="tile-value" id="tFallbacks">0</span><span class="tile-note">Wi-Fi or Gemini drops</span></div>
+        <div class="card tile"><span class="tile-label">Sessions</span><span class="tile-value" id="tSessions">0</span><span class="tile-note" id="tSessionsNote">0 wake-word</span></div>
+        <div class="card tile"><span class="tile-label">Reconnects</span><span class="tile-value" id="tReconnects">0</span><span class="tile-note">Wi-Fi or Gemini drops</span></div>
         <div class="card tile"><span class="tile-label">Server uptime</span><span class="tile-value" id="tUptime">—</span><span class="tile-note" id="tPort">Port 7860</span></div>
         <div class="card tile"><span class="tile-label">CPU</span><span class="tile-value" id="tCpu">—</span><span class="tile-note">This computer</span></div>
         <div class="card tile"><span class="tile-label">Memory</span><span class="tile-value" id="tMem">—</span><span class="tile-note" id="tMemNote"></span></div>
@@ -317,8 +326,7 @@
         <h2>Services</h2>
         <div class="card group">
           <div class="row"><div class="row-main"><div class="row-title">Gemini Live</div><div class="row-sub">Online brain and voice</div></div><span class="status" id="sGemini"><span class="dot"></span>Checking…</span></div>
-          <div class="row"><div class="row-main"><div class="row-title">Ollama</div><div class="row-sub" id="sOllamaSub">Offline brain</div></div><span class="status" id="sOllama"><span class="dot"></span>Checking…</span></div>
-          <div class="row"><div class="row-main"><div class="row-title">Offline voice and hearing</div><div class="row-sub">Whisper and Kokoro, loaded at start</div></div><span class="status" id="sOffline"><span class="dot"></span>Not loaded</span></div>
+          <div class="row"><div class="row-main"><div class="row-title">Wake-word listener</div><div class="row-sub" id="sWakeSub">“Hey Cynox” / “Hey Cynobot” (local tiny.en)</div></div><span class="status" id="sWake"><span class="dot"></span>Checking…</span></div>
         </div>
       </div>
     </section>
@@ -471,12 +479,27 @@
       </div>
 
       <div>
-        <h2>Offline mode</h2>
+        <h2>Wake word &amp; crowd filter</h2>
         <div class="card group">
-          <div class="row"><div class="row-main"><div class="row-title">Ollama</div><div class="row-sub">Must be running for offline answers</div></div><button class="btn" id="btnOllama">Start Ollama</button></div>
-          <div class="row"><div class="row-main"><div class="row-title">Speed benchmark</div><div class="row-sub">Times Whisper, Ollama and Kokoro on this computer (1–3 min)</div></div><button class="btn" id="btnBench">Run</button></div>
-          <div class="bench" id="benchOut"></div>
-          <div class="row"><div class="row-main"><div class="row-title">Simulate Wi-Fi drop</div><div class="row-sub" id="outageSub">Cuts Gemini so you can watch Cyno fall back. Needs Debug tools.</div></div><label class="switch"><input type="checkbox" id="swOutage" /><span></span></label></div>
+          <div class="row"><div class="row-main"><div class="row-title">Hands-free wake word</div><div class="row-sub">Listen in standby for “Cynox” / “Hey Cynox” (Sainox) or “Cynobot” / “Hey Cynobot” (Sainobot). Tap to talk still works too.</div></div><label class="switch"><input type="checkbox" id="swWakeEnabled" /><span></span></label></div>
+          <div class="row"><div class="row-main"><div class="row-title">Stay awake for follow-ups</div><div class="row-sub">On: keep listening until silence timeout. Off: require wake word before every question (strict crowd mode).</div></div><label class="switch"><input type="checkbox" id="swWakeFollowUp" /><span></span></label></div>
+          <div class="row"><div class="row-main"><div class="row-title">Return to standby after</div><div class="row-sub">Seconds of silence before Cynobot returns to wake-word standby (0 = never). Applies live.</div></div><div class="gate-ctl"><input class="field num" type="number" id="numWakeIdle" min="0" max="600" style="width:84px" /><span class="gate-val" style="min-width:24px">sec</span></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">Crowd noise gate (proximity)</div><div class="row-sub">Ignores voices quieter than the marker below so distant crowd chatter doesn’t wake or interrupt Cynobot.</div></div><div class="gate-ctl"><input type="range" id="rngMicGate" min="0" max="120" step="1" /><span class="gate-val" id="valMicGate">0.015</span></div></div>
+          <div class="meter-wrap">
+            <div class="meter-bar"><div class="meter-fill" id="micFill"></div><div class="meter-gate" id="micGateMark"></div></div>
+            <div class="meter-note"><span id="micNote">Open the chest screen to see live mic level vs gate</span><span id="micRms">0.000</span></div>
+          </div>
+          <div class="row"><div class="row-main"><div class="row-title">Voice certainty (Silero VAD)</div><div class="row-sub">Higher values reject more non-speech room noise in standby.</div></div><div class="gate-ctl"><input type="range" id="rngVadConf" min="40" max="90" step="5" /><span class="gate-val" id="valVadConf">65%</span></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">Neural noise suppression (RNNoise)</div><div class="row-sub">Cleans steady crowd hum and ambient noise before Gemini hears the mic.</div></div><label class="switch"><input type="checkbox" id="swNoiseSupp" /><span></span></label></div>
+          <div class="row"><div class="row-main"><div class="row-title">Crowd-tuned Gemini VAD</div><div class="row-sub">Requires clearer foreground speech to start a turn and finishes turns briskly.</div></div><label class="switch"><input type="checkbox" id="swGeminiVadLow" /><span></span></label></div>
+          <div class="row"><div class="row-main"><div class="row-title">Block interruptions while speaking</div><div class="row-sub">Half-duplex mode: mutes the mic while Cynobot talks so loud crowd bursts or echo can’t cut it off.</div></div><label class="switch"><input type="checkbox" id="swNoInterrupt" /><span></span></label></div>
+        </div>
+      </div>
+
+      <div>
+        <h2>Diagnostics</h2>
+        <div class="card group">
+          <div class="row"><div class="row-main"><div class="row-title">Simulate Wi-Fi drop</div><div class="row-sub" id="outageSub">Cuts Gemini so you can test reconnect behaviour. Needs Debug tools.</div></div><label class="switch"><input type="checkbox" id="swOutage" /><span></span></label></div>
         </div>
       </div>
     </section>
@@ -502,21 +525,17 @@
       </div>
 
       <div>
-        <h2>Offline · on this computer</h2>
+        <h2>Wake word · on this computer</h2>
         <div class="card group">
-          <div class="row"><div class="row-main"><div class="row-title">Brain (Ollama model)</div><div class="row-sub">Smaller models answer faster</div></div><select class="field" data-key="OLLAMA_MODEL"></select></div>
-          <div class="row"><div class="row-main"><div class="row-title">Hearing (Whisper model)</div><div class="row-sub">base.en is faster, small.en is more accurate</div></div><select class="field" data-key="WHISPER_MODEL"></select></div>
-          <div class="row"><div class="row-main"><div class="row-title">Voice (Kokoro)</div></div><select class="field" data-key="KOKORO_VOICE"></select></div>
-          <div class="row"><div class="row-main"><div class="row-title">Voice CPU threads</div><div class="row-sub">Empty = automatic</div></div><input class="field" data-key="KOKORO_THREADS" inputmode="numeric" placeholder="Automatic" /></div>
+          <div class="row"><div class="row-main"><div class="row-title">Local wake-word model</div><div class="row-sub">tiny.en (~75 MB RAM) is fastest; base.en is slightly more accurate</div></div><select class="field" data-key="WAKE_WHISPER_MODEL"></select></div>
         </div>
       </div>
 
       <div>
         <h2>Server</h2>
         <div class="card group">
-          <div class="row"><div class="row-main"><div class="row-title">Return to idle after</div><div class="row-sub">Seconds of silence before Cyno decides the visitor has left. 0 turns it off.</div></div><input class="field" data-key="CYNO_IDLE_SECS" inputmode="numeric" placeholder="40" /></div>
+          <div class="row"><div class="row-main"><div class="row-title">Default standby timeout</div><div class="row-sub">Fallback seconds of silence before standby (also tunable live in Controls).</div></div><input class="field" data-key="CYNO_IDLE_SECS" inputmode="numeric" placeholder="25" /></div>
           <div class="row"><div class="row-main"><div class="row-title">Port</div></div><input class="field" data-key="PORT" inputmode="numeric" placeholder="7860" /></div>
-          <div class="row"><div class="row-main"><div class="row-title">Always use offline mode</div><div class="row-sub">Rehearse without Gemini</div></div><label class="switch"><input type="checkbox" data-key="CYNO_FORCE_OFFLINE" /><span></span></label></div>
           <div class="row"><div class="row-main"><div class="row-title">Debug tools</div><div class="row-sub">Enables the Wi-Fi drop simulator</div></div><label class="switch"><input type="checkbox" data-key="CYNO_DEBUG" /><span></span></label></div>
         </div>
       </div>
@@ -629,15 +648,17 @@ document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', 
 // ---------- overview ----------
 function render(s) {
   lastStatus = s;
-  const srv = s.server, st = s.state, stats = s.stats;
+  const srv = s.server, st = s.state, stats = s.stats, wk = s.wake || {};
   const live = st && st.voice_status === 'LIVE';
+  const wakeOn = wk.settings && wk.settings.enabled;
   $('brandDot').classList.toggle('live', srv.running);
-  $('brandState').textContent = srv.starting ? 'Starting…' : !srv.running ? 'Stopped' : live ? (st.voice_mode === 'OFFLINE' ? 'Live · offline' : 'Live · online') : 'Ready';
+  $('brandState').textContent = srv.starting ? 'Starting…' : !srv.running ? 'Stopped' : live ? 'Live · Gemini' : (wakeOn && wk.ready ? 'Standby · wake' : 'Ready');
 
   if (srv.starting) { $('heroTitle').textContent = 'Starting Cyno…'; $('heroSub').textContent = 'Loading the server. This takes a few seconds.'; }
   else if (!srv.running && s.failure) { $('heroTitle').textContent = s.failure.title; $('heroSub').textContent = `${s.failure.detail} Full details are in Activity.`; }
   else if (!srv.running) { $('heroTitle').textContent = 'Cyno is stopped'; $('heroSub').textContent = 'Start the server to bring the robot online.'; }
-  else if (live) { $('heroTitle').textContent = 'Cyno is listening'; $('heroSub').textContent = `${st.voice_mode === 'OFFLINE' ? 'Offline mode' : 'Online with Gemini'} · conversation ${fmtDur(stats && stats.session_s)}`; }
+  else if (live) { $('heroTitle').textContent = 'Cyno is listening'; $('heroSub').textContent = `Gemini Live · conversation ${fmtDur(stats && stats.session_s)}`; }
+  else if (wakeOn && wk.ready) { $('heroTitle').textContent = 'Cyno is in standby'; $('heroSub').textContent = 'Listening for “Hey Cynox” / “Hey Cynobot”, or tap to talk on the chest screen.'; }
   else { $('heroTitle').textContent = 'Cyno is ready'; $('heroSub').textContent = 'Waiting for someone to tap “Tap to talk” on the chest screen.'; }
   if (srv.running && !srv.owned) $('heroSub').textContent += ' · started outside this app';
 
@@ -645,15 +666,15 @@ function render(s) {
   $('btnStop').disabled = !srv.owned;
   $('btnRestart').disabled = !srv.owned;
 
-  $('tMode').textContent = live ? (st.voice_mode === 'OFFLINE' ? 'Offline' : 'Online') : '—';
-  $('tModeNote').textContent = live ? (st.voice_mode === 'OFFLINE' ? 'Whisper · Ollama · Kokoro' : 'Gemini Live') : (s.force_offline ? 'Forced offline' : 'No conversation');
+  $('tMode').textContent = live ? 'Gemini Live' : (wakeOn && wk.ready ? 'Standby' : '—');
+  $('tModeNote').textContent = live ? 'Online voice active' : (wakeOn && wk.ready ? 'Waiting for “Cynox”' : 'No conversation');
   $('tDelay').textContent = stats && stats.avg_delay_s != null ? `${stats.avg_delay_s.toFixed(1)}s` : '—';
   $('tDelayNote').textContent = stats && stats.last_delay_s != null ? `Last ${stats.last_delay_s.toFixed(1)}s · avg of 20` : 'Average of last 20';
   $('tTurns').textContent = stats ? stats.turns : 0;
   $('tKb').textContent = `${stats ? stats.kb_lookups : 0} answers matched a fact`;
-  $('tSessions').textContent = stats ? stats.sessions_online + stats.sessions_offline : 0;
-  $('tSessionsNote').textContent = `${stats ? stats.sessions_online : 0} online · ${stats ? stats.sessions_offline : 0} offline`;
-  $('tFallbacks').textContent = stats ? stats.fallbacks : 0;
+  $('tSessions').textContent = stats ? (stats.sessions || 0) : 0;
+  $('tSessionsNote').textContent = `${stats ? (stats.wake_triggers || 0) : 0} started by wake word`;
+  $('tReconnects').textContent = stats ? (stats.reconnects || 0) : 0;
   $('tUptime').textContent = stats ? fmtDur(stats.uptime_s) : '—';
   $('tPort').textContent = `Port ${srv.port}`;
   $('tCpu').textContent = `${Math.round(s.system.cpu)}%`;
@@ -669,16 +690,19 @@ function render(s) {
   if (!g.key_set) setStatus($('sGemini'), false, 'No API key');
   else if (g.reachable === false) setStatus($('sGemini'), false, 'Unreachable');
   else if (g.reachable) setStatus($('sGemini'), true, 'Reachable');
-  const o = s.ollama;
-  if (!o.running) setStatus($('sOllama'), false, 'Not running');
-  else if (!o.models.includes(o.wanted)) setStatus($('sOllama'), false, `${o.wanted} not downloaded`);
-  else setStatus($('sOllama'), true, o.loaded.includes(o.wanted) ? 'Ready' : 'Running');
-  $('sOllamaSub').textContent = `Offline brain · ${o.wanted}`;
-  setStatus($('sOffline'), s.offline_ready, s.offline_ready ? 'Loaded' : (srv.running ? 'Loading…' : 'Not loaded'));
+
+  $('sWakeSub').textContent = `“Hey Cynox” / “Hey Cynobot” · ${wk.model || 'tiny.en'}`;
+  if (!wakeOn) setStatus($('sWake'), false, 'Off');
+  else if (!srv.running) setStatus($('sWake'), false, 'Server stopped');
+  else if (wk.error) setStatus($('sWake'), false, 'Error');
+  else if (!wk.ready) setStatus($('sWake'), false, 'Loading…');
+  else setStatus($('sWake'), true, live ? 'Paused (in call)' : 'Listening');
+
+  if (wk.mic) updateMicMeter(wk.mic);
 
   if (st) { setSeg('segExpr', st.expression === 'GREET' ? 'HAPPY' : st.expression); setSeg('segTheme', st.theme); }
   $('swOutage').disabled = !s.debug || !srv.running;
-  $('outageSub').textContent = s.debug ? 'Cuts Gemini so you can watch Cyno fall back.' : 'Turn on Debug tools in Settings, then restart.';
+  $('outageSub').textContent = s.debug ? 'Cuts Gemini so you can test reconnect behaviour.' : 'Turn on Debug tools in Settings, then restart.';
 }
 
 async function poll() {
@@ -695,7 +719,7 @@ async function poll() {
 function showStatusError(msg) {
   $('heroTitle').textContent = 'Cyno Control has a problem';
   $('heroSub').textContent = msg;
-  [$('sGemini'), $('sOllama')].forEach(el => setStatus(el, false, 'Unknown'));
+  [$('sGemini'), $('sWake')].forEach(el => setStatus(el, false, 'Unknown'));
 }
 
 $('btnStart').addEventListener('click', async () => { await call('start_server'); toast('Starting Cyno…'); });
@@ -1035,20 +1059,62 @@ async function tryQuestion() {
 }
 $('btnTry').addEventListener('click', tryQuestion);
 $('fTry').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryQuestion(); });
-$('btnOllama').addEventListener('click', async () => { const r = await call('start_ollama'); if (r && r.ok) toast('Ollama starting'); });
-$('btnBench').addEventListener('click', async () => {
-  await call('run_benchmark'); $('btnBench').disabled = true; $('btnBench').textContent = 'Running…';
-  const tick = async () => {
-    const b = await call('get_benchmark'); if (!b) return;
-    $('benchOut').textContent = b.lines.join('\n');
-    if (b.running) setTimeout(tick, 1000); else { $('btnBench').disabled = false; $('btnBench').textContent = 'Run again'; }
-  };
-  tick();
+// ---------- wake word & crowd filter ----------
+function updateMicMeter(mic) {
+  const maxScale = 0.12;
+  const pct = Math.min(100, Math.round(((mic.rms || 0) / maxScale) * 100));
+  const gatePct = Math.min(100, Math.round(((mic.gate || 0) / maxScale) * 100));
+  $('micFill').style.width = `${pct}%`;
+  $('micFill').classList.toggle('pass', Boolean(mic.passed));
+  $('micGateMark').style.left = `${gatePct}%`;
+  $('micRms').textContent = (mic.rms || 0).toFixed(3);
+  $('micNote').textContent = mic.active
+    ? `${mic.source === 'active' ? 'Live call' : 'Standby mic'} · ${mic.passed ? 'above gate (heard)' : 'below gate (ignored)'}`
+    : 'Open the chest screen to see live mic level vs gate';
+}
+async function loadWake() {
+  const r = await call('get_wake');
+  if (!r || !r.settings) return;
+  const c = r.settings;
+  $('swWakeEnabled').checked = Boolean(c.enabled);
+  $('swWakeFollowUp').checked = Boolean(c.follow_up);
+  $('numWakeIdle').value = c.idle_secs;
+  $('rngMicGate').value = Math.round((c.mic_gate || 0) * 1000);
+  $('valMicGate').textContent = (c.mic_gate || 0).toFixed(3);
+  $('rngVadConf').value = Math.round((c.vad_confidence || 0.65) * 100);
+  $('valVadConf').textContent = `${Math.round((c.vad_confidence || 0.65) * 100)}%`;
+  $('swNoiseSupp').checked = Boolean(c.noise_suppression);
+  $('swGeminiVadLow').checked = Boolean(c.gemini_vad_low);
+  $('swNoInterrupt').checked = Boolean(c.no_interruptions);
+  if (r.mic) updateMicMeter(r.mic);
+}
+async function pushWake(patch, msg) {
+  const r = await call('save_wake', patch);
+  if (r && r.ok) toast(msg || 'Crowd filter updated');
+}
+$('swWakeEnabled').addEventListener('change', (e) => pushWake({ enabled: e.target.checked }, e.target.checked ? 'Hands-free wake word on' : 'Wake word off (tap to talk only)'));
+$('swWakeFollowUp').addEventListener('change', (e) => pushWake({ follow_up: e.target.checked }, e.target.checked ? 'Follow-up listening enabled' : 'Strict mode: wake word before every question'));
+$('numWakeIdle').addEventListener('change', (e) => {
+  const v = Math.max(0, Math.min(600, parseInt(e.target.value, 10) || 0));
+  e.target.value = v;
+  pushWake({ idle_secs: v }, v ? `Standby timeout set to ${v}s` : 'Standby timeout turned off');
 });
+$('rngMicGate').addEventListener('input', (e) => {
+  const v = Number(e.target.value) / 1000;
+  $('valMicGate').textContent = v.toFixed(3);
+  $('micGateMark').style.left = `${Math.min(100, Math.round((v / 0.12) * 100))}%`;
+});
+$('rngMicGate').addEventListener('change', (e) => pushWake({ mic_gate: Number(e.target.value) / 1000 }, 'Noise gate saved'));
+$('rngVadConf').addEventListener('input', (e) => { $('valVadConf').textContent = `${e.target.value}%`; });
+$('rngVadConf').addEventListener('change', (e) => pushWake({ vad_confidence: Number(e.target.value) / 100 }, 'Voice certainty saved'));
+$('swNoiseSupp').addEventListener('change', (e) => pushWake({ noise_suppression: e.target.checked }, e.target.checked ? 'RNNoise suppression on (next call)' : 'RNNoise suppression off'));
+$('swGeminiVadLow').addEventListener('change', (e) => pushWake({ gemini_vad_low: e.target.checked }, 'Gemini crowd VAD saved (next call)'));
+$('swNoInterrupt').addEventListener('change', (e) => pushWake({ no_interruptions: e.target.checked }, e.target.checked ? 'Interruptions blocked while speaking' : 'Visitors can interrupt again'));
+
 $('swOutage').addEventListener('change', async (e) => {
   const r = await call('simulate_outage', e.target.checked);
   if (!r || r.ok === false) e.target.checked = false;
-  else toast(e.target.checked ? 'Gemini cut. Watch Cyno switch to offline.' : 'Gemini restored for new conversations');
+  else toast(e.target.checked ? 'Gemini cut for testing.' : 'Gemini restored for new conversations');
 });
 
 // ---------- settings ----------
@@ -1137,7 +1203,7 @@ let booted = false;
 async function boot() {
   if (booted) return; booted = true;
   api = window.pywebview.api;
-  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife();
+  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife(); loadWake();
   const prefs = await call('get_prefs'); if (prefs) applyTheme(prefs.appearance);
 }
 window.addEventListener('pywebviewready', boot);

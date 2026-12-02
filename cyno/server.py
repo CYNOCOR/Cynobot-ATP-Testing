@@ -28,7 +28,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 
-from cyno import devices, display, games, greeting, kiosk, knowledge, offline_models
+from cyno import devices, display, games, greeting, kiosk, knowledge, wake
 from cyno.bus import StateBus
 from cyno.voice import run_voice_session
 
@@ -48,12 +48,13 @@ bus.state["chest_scene"] = display.load_scene()  # particle background: auto / f
 bus.state["face_life"] = display.load_life()  # head screen: calm switch and sleep timer
 bus.state["face_moment"] = None  # one-off face expression (hearts, wink, surprised)
 bus.state["devices"] = devices.load()  # chosen mic / speaker / camera names ("" = default)
+bus.state["wake_settings"] = wake.load_settings()  # wake-word + crowd filter settings
 webrtc = SmallWebRTCRequestHandler()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    offline_models.start_preload()  # background thread; server is usable immediately
+    wake.start_preload(bus)  # tiny.en + Silero VAD (~75 MB); server is usable immediately
     asyncio.create_task(greeting.prepare())  # record the online greeting once
     kiosk.publish_token()  # lets Cyno Control open and close the locked chest screen
     yield
@@ -79,6 +80,71 @@ async def ws_endpoint(ws: WebSocket):
         pass
     finally:
         bus.disconnect(ws)
+
+
+@app.websocket("/ws/wake")
+async def ws_wake_endpoint(ws: WebSocket):
+    """Standby 16 kHz mono Int16 PCM stream from the chest screen for local wake-word detection."""
+    await ws.accept()
+    listener = wake.WakeListener()
+    if wake.load_settings()["enabled"] and wake.is_ready() and bus.state.get("voice_status") == "OFFLINE":
+        await bus.update(wake_status="LISTENING")
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            data = msg.get("bytes")
+            if not data:
+                continue
+            event = await listener.feed(data)
+            if event:
+                from cyno.stats import stats
+
+                stats.wake_triggers += 1
+                await bus.update(
+                    wake_status="TRIGGERED",
+                    wake_last={"phrase": event["phrase"], "ts": event["ts"]},
+                    expression="GREET",
+                )
+                await ws.send_text(json.dumps(event))
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug(f"/ws/wake closed: {e}")
+
+
+@app.get("/api/wake")
+async def get_wake():
+    return {
+        "settings": wake.load_settings(),
+        "ready": wake.is_ready(),
+        "error": wake.ready_error(),
+        "model": wake.wake_model_name(),
+        "mic": wake.mic_meter_snapshot(),
+    }
+
+
+@app.post("/api/wake")
+async def set_wake(body: dict):
+    """Cyno Control: live wake-word, crowd gate, and idle-timeout controls (no restart needed)."""
+    cfg = wake.save_settings(body)
+    changes = {"wake_settings": cfg}
+    if bus.state.get("voice_status") == "OFFLINE":
+        changes["wake_status"] = "LISTENING" if (cfg["enabled"] and wake.is_ready()) else ("LOADING" if cfg["enabled"] else "OFF")
+    await bus.update(**changes)
+    return {
+        "settings": cfg,
+        "ready": wake.is_ready(),
+        "error": wake.ready_error(),
+        "model": wake.wake_model_name(),
+        "mic": wake.mic_meter_snapshot(),
+    }
+
+
+@app.get("/api/wake/mic")
+async def get_wake_mic():
+    return wake.mic_meter_snapshot()
 
 
 @app.post("/api/offer")

@@ -4,18 +4,24 @@ The laptop is the robot's brain. One Python server runs the voice pipeline and d
 
 ```
 Chest page (laptop touchscreen, Chrome)
-  mic + speaker ──WebRTC──► voice session ─┬─ ONLINE : Gemini Live (speech-to-speech, free tier)
-                                           └─ OFFLINE: Whisper → Ollama (llama3.2:3b) → Kokoro
-                                 │  observer: THINKING / SPEAKING / captions / cards
-                                 ▼
-                       StateBus  /ws  ──► Face page (2nd screen)  +  Chest page
-                                 ▲
-                  data/knowledge.json (IIT facts, used by both modes)
+  standby mic ──/ws/wake──► local WakeListener (Silero VAD + RMS gate + tiny.en)
+                             └─ hears "Hey Cynox" / "Hey Cynobot" + buffers trailing speech
+  active mic  ──WebRTC────► RNNoise + CrowdGate ──► Gemini Live (speech-to-speech)
+                                  │  observer: THINKING / SPEAKING / captions / cards
+                                  ▼
+                        StateBus  /ws  ──► Face page (2nd screen)  +  Chest page
+                                  ▲
+                   data/knowledge.json (IIT facts)
 ```
 
-**Online or offline?** Each session checks whether Gemini is reachable. If the Wi-Fi drops mid-conversation,
-the session ends, the chest page reconnects automatically, and the new session runs fully offline.
-The chest page shows an `OFFLINE MODE` badge while it does.
+**Wake word & crowd filtering:** In standby, a tiny local listener (`faster-whisper tiny.en`, ~75 MB RAM,
+gated by Silero VAD and a proximity volume floor) listens for **"Cynox" / "Hey Cynox"** (pronounced *"Sainox"*)
+or **"Cynobot" / "Hey Cynobot"** (pronounced *"Sainobot"*). Zero audio goes to Gemini until a wake word is
+heard (or someone taps **Tap to talk**). If a visitor asks a question in one breath (*"Hey Cynox, where is the
+library?"*), the audio right after the wake word is buffered during handshake and flushed straight into Gemini
+Live with no clipped words. During active conversations, RNNoise, a proximity noise gate, crowd-tuned Gemini
+VAD, and an optional half-duplex (no-interruptions) toggle keep background chatter from interrupting answers.
+The previous Ollama offline fallback is preserved on branch `archive/ollama-offline`.
 
 **All-day sessions:** Gemini context window compression is on, so a session isn't cut off at Google's
 15-minute audio limit. Google also closes each connection after ~10 minutes; Pipecat resumes it with a saved handle
@@ -33,10 +39,10 @@ Copy the **`cyno-brain` folder** (or clone it). It holds everything, including b
 | **Windows** | double-click `setup-windows.bat` | double-click `start-windows.bat` |
 | **Mac** | in Terminal: `bash setup-mac.sh` | in Terminal: `bash start-mac.sh` |
 
-The installer handles everything: uv, Python 3.12, all packages, Ollama and its model, your Gemini API key
-(typed hidden, saved only to `.env`), the offline model downloads, and a speed benchmark. It is safe to re-run.
-The start script launches Ollama and the server, then opens the chest and face pages in Chrome.
-On the chest page tap **Tap to talk** and allow the mic; on the face page press **F** for fullscreen.
+The installer handles everything: uv, Python 3.12, all packages (including RNNoise), your Gemini API key
+(typed hidden, saved only to `.env`), and the ~75 MB local wake-word listener. It is safe to re-run.
+The start script launches the server, then opens the chest and face pages in Chrome.
+On the chest page allow the mic once (automatic in kiosk mode), then say **"Hey Cynox"** or tap **Tap to talk**; on the face page press **F** for fullscreen.
 
 **After pulling new code**, double-click `update-windows.bat` (Windows) or run `bash update-mac.sh` (Mac). It installs
 any new Python packages in a minute or two; the full `setup-*` is only needed the first time.
@@ -52,8 +58,8 @@ package: run `update-windows.bat`), and the full details are saved in `cyno-cont
 After setup, open **Cyno Control**: double-click `Cyno Control.command` (Mac) or `Cyno Control.bat` (Windows).
 It runs everything without a terminal:
 
-- **Overview:** start/stop/restart Cyno; live stats (online/offline, reply delay, questions heard, sessions,
-  fallbacks, uptime, CPU, memory); the live conversation; and the Gemini, Ollama and offline-model status.
+- **Overview:** start/stop/restart Cyno; live stats (mode, reply delay, questions heard, sessions & wake-word
+  triggers, reconnects, uptime, CPU, memory); the live conversation; and Gemini Live + wake-word status.
 - **Knowledge:** teach Cyno without code. **Instructions** are free text added to Cyno's brief (e.g. "Today is
   Open Day…"), plus an editable greeting; they're stored in `data/assistant.json`. **Campus facts** can be added,
   edited, marked confirmed or deleted (stored in `data/knowledge.json`). **Try a question** shows which fact Cyno
@@ -114,33 +120,25 @@ It runs everything without a terminal:
   `cyno/web/shared/theme.css`, for the Red and the Blue theme: glow colour, text, background glow, glass tint and
   the chest's particle colours. Change a value there and both screens follow, so they always match.
 - **Appearance:** Auto / Light / Dark switch at the bottom of the sidebar (remembered on this computer).
-- **Controls:** open the chest/face displays, set the face expression and color, start Ollama, run the speed
-  benchmark, and simulate a Wi-Fi drop.
-- **Settings:** every `.env` value, including the API key (hidden, never shown in full). Save, then Restart.
+- **Controls:** open the chest/face displays, set the face expression and color, tune the **Wake word & crowd filter** live (hands-free wake word on/off, follow-up vs single-turn mode, standby timeout, proximity noise gate with live mic level bar, Silero VAD certainty, RNNoise, crowd-tuned Gemini VAD, and block interruptions while speaking), and simulate a Wi-Fi drop.
+- **Settings:** `.env` values, including the Gemini API key (hidden, never shown in full) and local wake-word model (`tiny.en` / `base.en`). Save, then Restart.
 - **Activity:** the live server log, with a Problems filter.
 
 Closing the app stops the server it started.
 
 **Never share `.env`** (it holds the API key). Each person uses their own free key from https://aistudio.google.com/apikey.
-If the benchmark at the end says SLOW, put the smaller models it suggests in `.env`.
 
 ## Manual setup (what the scripts do)
 
 1. `uv venv --python 3.12 .venv` then `uv pip install --python .venv -r requirements.txt`
-2. Install Ollama (https://ollama.com/download) and run `ollama pull llama3.2:3b`
-3. `.venv/bin/python -m cyno.setup_env` (creates `.env`, asks for the key)
-4. `.venv/bin/python -m cyno.prepare_offline` (downloads, warms up and benchmarks the offline models)
-5. Run: `.venv/bin/python -m cyno.server`, then open http://localhost:7860/chest/ and http://localhost:7860/face/
+2. `.venv/bin/python -m cyno.setup_env` (creates `.env`, asks for the Gemini API key)
+3. Run: `.venv/bin/python -m cyno.server`, then open http://localhost:7860/chest/ and http://localhost:7860/face/
 
 On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`.
 
-To rehearse offline mode without turning off Wi-Fi: `CYNO_FORCE_OFFLINE=1 .venv/bin/python -m cyno.server`.
-
 To rehearse a Wi-Fi drop **mid-conversation**, start with `CYNO_DEBUG=1`, talk to Cyno, then:
 `curl -X POST localhost:7860/api/debug/outage -H 'content-type: application/json' -d '{"blocked":true}'`
-(`{"blocked":false}` restores it). Within ~4 s a watchdog ends the dead Gemini session, the chest page reconnects
-and Cyno carries on in OFFLINE MODE. The watchdog is needed because Pipecat 1.15's own reconnect goes silent
-when the network is gone.
+(`{"blocked":false}` restores it). Within ~5 s a watchdog ends the dead Gemini session and the chest page attempts to reconnect cleanly.
 
 ## Edit what Cyno knows
 
@@ -167,12 +165,8 @@ clears the chest screen and shows "Tap to talk" again.
 | `GEMINI_VOICE` | Aoede | Online voice: Puck, Charon, Kore, Fenrir, Aoede |
 | `GEMINI_MODEL` | models/gemini-3.1-flash-live-preview | Online brain. In tests `gemini-3.8-live` often sent an answer's words without its sound; 3.1 Flash spoke every answer |
 | `CYNO_LANGUAGES` | en-US | Languages the speech input is hinted to |
-| `OLLAMA_MODEL` | llama3.2:3b | Offline brain, ~2.6 GB RAM |
-| `WHISPER_MODEL` | small.en | Offline ears (`base.en` is faster, less accurate) |
-| `KOKORO_VOICE` | af_heart | Offline voice |
-| `KOKORO_THREADS` | cores ÷ 3 | CPU threads for the offline voice |
-| `CYNO_IDLE_SECS` | 40 | Seconds of silence before Cyno returns to idle (`0` = never) |
-| `CYNO_FORCE_OFFLINE` | (unset) | `1` = always use offline mode |
+| `WAKE_WHISPER_MODEL` | tiny.en | Local wake-word model (`tiny.en` ~75 MB RAM, `base.en` slightly more accurate) |
+| `CYNO_IDLE_SECS` | 25 | Default seconds of silence before Cyno returns to standby (`0` = never; also live-tunable in Cyno Control) |
 
 ## Operator override
 

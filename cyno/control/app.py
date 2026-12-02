@@ -30,23 +30,18 @@ ROOT = envfile.ROOT
 UI = Path(__file__).resolve().parent / "ui.html"
 PREFS = ROOT / ".cyno-control.json"
 IS_WIN = platform.system() == "Windows"
-OLLAMA = "http://localhost:11434"
 
 GEMINI_VOICES = ["Aoede", "Puck", "Charon", "Kore", "Fenrir"]
-WHISPER_MODELS = ["tiny.en", "base.en", "small.en", "medium.en"]
+WAKE_MODELS = ["tiny.en", "base.en"]
 
 # (key, default) for every setting shown in the app, besides the API key.
 SETTINGS = {
     "GEMINI_VOICE": "Aoede",
     "GEMINI_MODEL": "",
     "CYNO_LANGUAGES": "en-US",
-    "OLLAMA_MODEL": "llama3.2:3b",
-    "WHISPER_MODEL": "small.en",
-    "KOKORO_VOICE": "af_heart",
-    "KOKORO_THREADS": "",
+    "WAKE_WHISPER_MODEL": "tiny.en",
     "PORT": "7860",
-    "CYNO_IDLE_SECS": "40",
-    "CYNO_FORCE_OFFLINE": "",
+    "CYNO_IDLE_SECS": "25",
     "CYNO_DEBUG": "",
 }
 
@@ -93,8 +88,6 @@ class Api:
         self._started_at: float | None = None
         self._logs: deque[tuple[int, str]] = deque(maxlen=3000)
         self._log_seq = 0
-        self._bench: deque[str] = deque(maxlen=200)
-        self._bench_running = False
         self._gemini_ok: bool | None = None
         self._lock = threading.Lock()
         self._stopping = False  # we asked the server to stop, so its exit is not a failure
@@ -154,10 +147,19 @@ class Api:
             return {"error": f"{type(e).__name__}: {e}"}
 
     def _status(self):
+        from cyno import wake as wake_mod
+
         state = self._get(f"{self._base()}/api/state")
         stats = self._get(f"{self._base()}/api/stats") if state else None
-        tags = self._get(f"{OLLAMA}/api/tags")
-        loaded = self._get(f"{OLLAMA}/api/ps")
+        wake_info = self._get(f"{self._base()}/api/wake") if state else None
+        if wake_info is None:
+            wake_info = {
+                "settings": wake_mod.load_settings(),
+                "ready": False,
+                "error": None,
+                "model": envfile.read().get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
+                "mic": {"rms": 0.0, "gate": wake_mod.load_settings()["mic_gate"], "passed": False, "source": "idle", "active": False},
+            }
         env = envfile.read()
         mem = psutil.virtual_memory()
         return {
@@ -171,20 +173,13 @@ class Api:
             "state": state,
             "stats": stats,
             "gemini": {"reachable": self._gemini_ok, "key_set": bool(env.get("GOOGLE_API_KEY"))},
-            "ollama": {
-                "running": tags is not None,
-                "models": [m["name"] for m in (tags or {}).get("models", [])],
-                "loaded": [m["name"] for m in (loaded or {}).get("models", [])],
-                "wanted": env.get("OLLAMA_MODEL") or SETTINGS["OLLAMA_MODEL"],
-            },
-            "offline_ready": any("Offline models loaded" in line for _, line in list(self._logs)),
+            "wake": wake_info,
             "system": {
                 "cpu": psutil.cpu_percent(None),
                 "mem_used_gb": round(mem.used / 1e9, 1),
                 "mem_total_gb": round(mem.total / 1e9, 1),
                 "mem_percent": mem.percent,
             },
-            "force_offline": env.get("CYNO_FORCE_OFFLINE") == "1",
             "debug": env.get("CYNO_DEBUG") == "1",
             "failure": self._failure if state is None and not self._owned_running() else None,
         }
@@ -553,48 +548,34 @@ class Api:
         PREFS.write_text(json.dumps({**self.get_prefs(), **prefs}), encoding="utf-8")
         return {"ok": True}
 
-    def start_ollama(self):
-        if self._get(f"{OLLAMA}/api/version"):
-            return {"ok": True}
-        exe = shutil.which("ollama")
-        if IS_WIN:
-            local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
-            exe = str(local) if local.exists() else exe
-        if platform.system() == "Darwin" and Path("/Applications/Ollama.app").exists():
-            subprocess.Popen(["open", "-a", "Ollama"])
-        elif exe:
-            kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WIN else {"start_new_session": True}
-            subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
-        else:
-            return {"ok": False, "error": "Ollama is not installed. Run the setup script or get it from ollama.com."}
-        return {"ok": True}
+    # ---------- wake word & crowd filter (live, no restart required) ----------
 
-    # ---------- benchmark ----------
+    def get_wake(self):
+        from cyno import wake as wake_mod
 
-    def run_benchmark(self):
-        if self._bench_running:
-            return {"ok": True}
-        self._bench.clear()
-        self._bench_running = True
+        live = self._get(f"{self._base()}/api/wake")
+        if live is not None:
+            return live
+        cfg = wake_mod.load_settings()
+        return {
+            "settings": cfg,
+            "ready": False,
+            "error": None,
+            "model": envfile.read().get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
+            "mic": {"rms": 0.0, "gate": cfg["mic_gate"], "passed": False, "source": "idle", "active": False},
+        }
 
-        def work():
-            kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WIN else {}
-            proc = subprocess.Popen(
-                [sys.executable, "-m", "cyno.prepare_offline"],
-                cwd=ROOT, env=_child_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", bufsize=1, **kwargs,
-            )
-            for line in proc.stdout:
-                if line.startswith(("[", "     answer", "Estimated")) or "Error" in line:
-                    self._bench.append(line.rstrip())
-            proc.wait()
-            self._bench_running = False
+    def save_wake(self, changes: dict):
+        from cyno import wake as wake_mod
 
-        threading.Thread(target=work, daemon=True).start()
-        return {"ok": True}
-
-    def get_benchmark(self):
-        return {"running": self._bench_running, "lines": list(self._bench)}
+        try:
+            r = httpx.post(f"{self._base()}/api/wake", json=changes, timeout=2.0)
+            if r.status_code == 200:
+                return {"ok": True, **r.json()}
+        except Exception:
+            pass
+        cfg = wake_mod.save_settings(changes)
+        return {"ok": True, "settings": cfg}
 
     # ---------- logs ----------
 
@@ -621,20 +602,9 @@ class Api:
             "api_key": {"set": bool(key), "hint": f"…{key[-4:]}" if len(key) >= 8 else ""},
             "options": {
                 "GEMINI_VOICE": GEMINI_VOICES,
-                "WHISPER_MODEL": WHISPER_MODELS,
-                "OLLAMA_MODEL": [m["name"] for m in (self._get(f"{OLLAMA}/api/tags") or {}).get("models", [])],
-                "KOKORO_VOICE": self._kokoro_voices(),
+                "WAKE_WHISPER_MODEL": WAKE_MODELS,
             },
         }
-
-    def _kokoro_voices(self):
-        path = Path.home() / ".cache" / "pipecat" / "kokoro-onnx" / "voices-v1.0.bin"
-        try:
-            import numpy as np
-
-            return sorted(v for v in np.load(path).files if v.startswith(("af_", "am_", "bf_", "bm_")))
-        except Exception:
-            return ["af_heart"]
 
     def save_settings(self, values: dict, api_key: str | None = None, clear_api_key: bool = False):
         updates = {k: str(values.get(k, "")).strip() for k in SETTINGS if k in values}

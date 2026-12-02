@@ -18,11 +18,11 @@ def main():
         return
     print("Get a free key at https://aistudio.google.com/apikey")
     try:
-        key = getpass.getpass("Paste your Gemini API key (hidden; press Enter to skip = offline only): ").strip()
+        key = getpass.getpass("Paste your Gemini API key (hidden; press Enter to add it later): ").strip()
     except EOFError:  # no terminal attached (e.g. automated run)
         key = ""
     if not key:
-        print("[!] No key: Cyno will run in OFFLINE mode only. Add it to .env later.")
+        print("[!] No key saved yet. Add GOOGLE_API_KEY in Cyno Control -> Settings or .env before starting.")
         return
     line = f"GOOGLE_API_KEY={key}"
     if re.search(r"(?m)^GOOGLE_API_KEY=", text):
