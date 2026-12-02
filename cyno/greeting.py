@@ -91,7 +91,9 @@ async def _take(client, config, model: str) -> tuple[str, bytes] | None:
 
 async def prepare() -> bool:
     """Record the current greeting if it isn't cached yet. Safe to call often."""
-    if not os.getenv("GOOGLE_API_KEY"):
+    from cyno import keys
+
+    if not keys.has_any_key():
         return False
     async with _lock:
         if load():
@@ -113,9 +115,20 @@ async def prepare() -> bool:
                 )
             ),
         )
-        client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
         for attempt in range(1, ATTEMPTS + 1):
-            take = await _take(client, config, model)
+            picked = keys.pick_key()
+            if not picked:
+                logger.warning("No healthy Gemini API keys available to record greeting")
+                return False
+            key_idx, api_key = picked
+            client = genai.Client(api_key=api_key)
+            try:
+                take = await _take(client, config, model)
+            except Exception as e:
+                kind = keys.classify_error(e)
+                if kind:
+                    keys.mark_failed(key_idx, kind, str(e))
+                take = None
             if take:
                 text, pcm = take
                 CACHE_DIR.mkdir(parents=True, exist_ok=True)
