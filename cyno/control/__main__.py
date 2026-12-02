@@ -8,11 +8,20 @@ the setup).
 """
 
 import importlib
+import os
 import platform
 import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
+
+# Under pythonw.exe on Windows, sys.stdout and sys.stderr are None; libraries like loguru,
+# uvicorn, and pywebview crash if they try to write to None. Bind safely to devnull.
+os.environ.setdefault("PYTHONUTF8", "1")
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 LOG = ROOT / "cyno-control-error.log"
@@ -39,7 +48,11 @@ def tell_user(title: str, message: str, detail: str = ""):
         LOG.write_text(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{title}\n\n{message}\n\n{detail}\n", encoding="utf-8")
     except OSError:
         pass
-    print(f"{title}\n{message}\n{detail}", file=sys.stderr)
+    try:
+        if sys.stderr is not None:
+            print(f"{title}\n{message}\n{detail}", file=sys.stderr)
+    except Exception:
+        pass
     if platform.system() == "Windows":
         try:
             import ctypes

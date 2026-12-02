@@ -146,6 +146,11 @@ def open_locked(url: str):
         "--disable-features=Translate,TouchpadOverscrollHistoryNavigation",
         "--disable-session-crashed-bubble",
         "--noerrdialogs",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-extensions",
+        "--disable-sync",
+        "--metrics-recording-only",
         # The kiosk shows only Cynobot's own page, so let it use the mic and camera
         # without a permission pop-up nobody could answer on a locked screen.
         "--use-fake-ui-for-media-stream",

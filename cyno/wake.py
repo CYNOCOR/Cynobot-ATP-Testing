@@ -18,6 +18,7 @@ How it avoids crowd chatter and clipped words:
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import re
@@ -189,8 +190,10 @@ def get_whisper():
             from faster_whisper import WhisperModel
 
             name = wake_model_name()
-            logger.info(f"Loading wake-word listener model ({name}, CPU int8)…")
-            _whisper_model = WhisperModel(name, device="cpu", compute_type="int8")
+            # Cap CPU threads so Whisper doesn't spike all cores or thermal-throttle Windows laptops.
+            threads = min(4, max(2, (os.cpu_count() or 4) // 2))
+            logger.info(f"Loading wake-word listener model ({name}, CPU int8, {threads} threads)…")
+            _whisper_model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=threads, num_workers=1)
             # Warm up once so the first real utterance is fast.
             list(_whisper_model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en", beam_size=1)[0])
         return _whisper_model
@@ -210,6 +213,7 @@ def _preload_sync():
     try:
         get_whisper()
         make_vad()
+        gc.collect()
         _ready = True
         _ready_error = None
         logger.info(f"Wake-word engine ready ({wake_model_name()} + Silero VAD)")
@@ -222,7 +226,13 @@ def start_preload(bus=None):
     global _preload_task
 
     async def _run():
-        if bus is not None and load_settings()["enabled"]:
+        if not load_settings()["enabled"]:
+            # Save ~120 MB RAM when wake-word standby is switched off; loads lazily if turned on later.
+            if bus is not None:
+                await bus.update(wake_status="OFF")
+            logger.info("Wake-word standby is off; skipping tiny.en preload to save RAM")
+            return
+        if bus is not None:
             await bus.update(wake_status="LOADING")
         await asyncio.to_thread(_preload_sync)
         if bus is not None:
