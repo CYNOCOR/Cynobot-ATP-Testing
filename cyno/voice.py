@@ -16,6 +16,7 @@ show THINKING / SPEAKING / captions in sync with the audio.
 """
 
 import asyncio
+import gc
 import os
 import re
 import time
@@ -530,6 +531,7 @@ class CrowdGateProcessor(FrameProcessor):
         self._gate_open_until = 0.0
         self._cfg_cache = wake.load_settings()
         self._cfg_at = 0.0
+        self._silence_cache: dict[int, bytes] = {}
 
         # Local utterance capture used ONLY while Word Chain is active (not paused).
         self._wc_vad = None
@@ -573,12 +575,21 @@ class CrowdGateProcessor(FrameProcessor):
         for f in early:
             await self.push_frame(f, direction)
 
+    def _silence(self, n: int) -> bytes:
+        buf = self._silence_cache.get(n)
+        if buf is None:
+            if len(self._silence_cache) > 8:
+                self._silence_cache.clear()
+            buf = bytes(n)
+            self._silence_cache[n] = buf
+        return buf
+
     async def _handle_wordchain_audio(self, frame: InputAudioRawFrame, cfg: dict, direction: FrameDirection):
         """Capture one clean visitor utterance locally and route it through WordChainSession."""
         # Always send digital silence to Gemini Live so it never hallucinates words from room noise.
         await self.push_frame(
             InputAudioRawFrame(
-                audio=bytes(len(frame.audio)),
+                audio=self._silence(len(frame.audio)),
                 sample_rate=frame.sample_rate,
                 num_channels=frame.num_channels,
             ),
@@ -749,7 +760,7 @@ class CrowdGateProcessor(FrameProcessor):
             frame
             if passed
             else InputAudioRawFrame(
-                audio=bytes(len(frame.audio)),
+                audio=self._silence(len(frame.audio)),
                 sample_rate=frame.sample_rate,
                 num_channels=frame.num_channels,
             )
@@ -1037,4 +1048,5 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
             wordchain=wordchain_session.snapshot(),
         )
         stats.session_end()
+        gc.collect()
         logger.info("Voice session ended")

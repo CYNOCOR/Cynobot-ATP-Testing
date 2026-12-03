@@ -17,13 +17,13 @@
   function seeded(s) { return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  function project(p, yaw, pitch, scale, cx, cy, t) {
-    const w = Math.sin(t * 1.6 + p.y * 5 + p.x * 4) * 0.0045;
-    const x0 = p.x + w, y0 = p.y + w * 0.6, z0 = p.z;
-    const x1 = x0 * Math.cos(yaw) - z0 * Math.sin(yaw), z1 = x0 * Math.sin(yaw) + z0 * Math.cos(yaw);
-    const y2 = y0 * Math.cos(pitch) - z1 * Math.sin(pitch), z2 = y0 * Math.sin(pitch) + z1 * Math.cos(pitch);
+  function projectInto(out, px, py, pz, cyaw, syaw, cpitch, spitch, scale, cx, cy, t) {
+    const w = Math.sin(t * 1.6 + py * 5 + px * 4) * 0.0045;
+    const x0 = px + w, y0 = py + w * 0.6;
+    const x1 = x0 * cyaw - pz * syaw, z1 = x0 * syaw + pz * cyaw;
+    const y2 = y0 * cpitch - z1 * spitch, z2 = y0 * spitch + z1 * cpitch;
     const k = 1.65 / (1.65 - z2 * 0.72);
-    return { x: cx + x1 * scale * k, y: cy + y2 * scale * k, z: z2, k };
+    out.x = cx + x1 * scale * k; out.y = cy + y2 * scale * k; out.z = z2; out.k = k;
   }
 
   function build(density) {
@@ -67,6 +67,8 @@
     if (!ctx) return null;
     let W = 0, H = 0, dpr = 1, frameCy = null, frameH = null;
     let net = build(opts.density || 'full'), density = opts.density || 'full';
+    let P = net.nodes.map(() => ({ x: 0, y: 0, z: 0, k: 1 }));
+    let order = net.nodes.map((_, i) => i);
     let signals = [], queue = [], waves = [], nextSpont = 0, nextWave = 4;
     // idle: calm. think: Cynobot is connecting or working out an answer, so it fires faster and busier.
     let mode = 'idle';
@@ -88,7 +90,7 @@
     }
     function dot(x, y, r, col) { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fillStyle = col; ctx.fill(); }
     function resize() {
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
       W = canvas.width = Math.round(canvas.clientWidth * dpr) || 1;
       H = canvas.height = Math.round(canvas.clientHeight * dpr) || 1;
     }
@@ -115,9 +117,14 @@
       const cy = frameCy != null ? frameCy * dpr : H * 0.38;
       const sc = frameH != null ? Math.min(m * 1.15, frameH * dpr * 1.9) : m * 1.15;
       const cx = W * 0.5, yaw = Math.sin(t * 0.2) * 0.45, pitch = 0.1 + Math.sin(t * 0.17) * 0.06;   // mostly a side view
+      const cyaw = Math.cos(yaw), syaw = Math.sin(yaw), cpitch = Math.cos(pitch), spitch = Math.sin(pitch);
+      const swell = 1 + spread * 0.25, drift = spread * 0.32;
       // dissolving: neurons drift apart (and the whole brain swells a little) as it fades
-      const P = net.nodes.map((p) => project({ x: p.x * (1 + spread * 0.25) + p.dx * spread * 0.32, y: p.y * (1 + spread * 0.25) + p.dy * spread * 0.32,
-        z: p.z + p.dz * spread * 0.32 }, yaw, pitch, sc, cx, cy, t));
+      for (let i = 0; i < net.nodes.length; i++) {
+        const p = net.nodes[i];
+        projectInto(P[i], p.x * swell + p.dx * drift, p.y * swell + p.dy * drift, p.z + p.dz * drift,
+          cyaw, syaw, cpitch, spitch, sc, cx, cy, t);
+      }
       if (t > nextSpont) { fire(Math.floor(rand() * net.nodes.length), t); nextSpont = t + PACE[mode].spont[0] + rand() * PACE[mode].spont[1]; }
       if (t > nextWave) {   // a bigger wave spreading out from one region of the cortex
         const c = net.nodes[Math.floor(rand() * net.cortex)];
@@ -143,7 +150,7 @@
         dot(x, y, 1.8 * dpr * A.k, rgba(C.shine, e * e));
         return true;
       });
-      const order = P.map((p, i) => i).sort((a, b) => P[a].z - P[b].z);
+      order.sort((a, b) => P[a].z - P[b].z);
       for (const i of order) {
         const p = P[i], since = t - net.nodes[i].fire, f = since >= 0 ? Math.exp(-since * 1.6) : 0, depth = clamp(0.55 + p.z * 1.4, 0.35, 1.2);
         if (f > 0.04) glow(p.x, p.y, (10 + f * 18) * dpr * p.k, C.acc, 0.55 * f);
@@ -181,7 +188,10 @@
       /** 'full' (about 500 neurons) or 'light' (about 300). */
       setDensity(d) {
         if (!DENSITY[d] || d === density) return;
-        density = d; net = build(d); signals = []; queue = []; waves = [];
+        density = d; net = build(d);
+        P = net.nodes.map(() => ({ x: 0, y: 0, z: 0, k: 1 }));
+        order = net.nodes.map((_, i) => i);
+        signals = []; queue = []; waves = [];
       },
       stats: () => ({ fps, neurons: net.nodes.length, shown }),
       destroy() { running = false; cancelAnimationFrame(raf); themeWatch.disconnect(); removeEventListener('resize', resize); },

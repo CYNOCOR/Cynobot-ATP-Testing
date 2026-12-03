@@ -11,13 +11,52 @@ KB_PATH = Path(__file__).resolve().parent.parent / "data" / "knowledge.json"
 MEDIA_DIR = KB_PATH.parent / "media"  # pictures shown on the chest card (served at /media/)
 
 
+_kb_cache_sig: tuple[int, int] | None = None
+_kb_cache_entries: list[dict] = []
+_kb_index_cache: dict[tuple[tuple[int, int] | None, bool], tuple[list[dict], dict[str, set[str]], dict[str, int]]] = {}
+
+
+def _kb_sig() -> tuple[int, int] | None:
+    try:
+        st = KB_PATH.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def _load() -> list[dict]:
-    return json.loads(KB_PATH.read_text(encoding="utf-8"))["entries"]
+    global _kb_cache_sig, _kb_cache_entries
+    sig = _kb_sig()
+    if sig is not None and sig == _kb_cache_sig:
+        return _kb_cache_entries
+    entries = json.loads(KB_PATH.read_text(encoding="utf-8"))["entries"]
+    _kb_cache_sig = sig
+    _kb_cache_entries = entries
+    _kb_index_cache.clear()
+    return entries
 
 
 def _entries(confirmed_only: bool) -> list[dict]:
-    entries = _load()  # re-read each call so edits apply without a restart
+    entries = _load()  # cached by mtime+size so edits apply without a restart and zero disk churn
     return [e for e in entries if e.get("verified", True)] if confirmed_only else entries
+
+
+def _card_index(confirmed_only: bool) -> tuple[list[dict], dict[str, set[str]], dict[str, int]]:
+    entries = _entries(confirmed_only)
+    key = (_kb_cache_sig, confirmed_only)
+    cached = _kb_index_cache.get(key)
+    if cached is not None:
+        return cached
+    tok_map: dict[str, set[str]] = {}
+    df: dict[str, int] = {}
+    for e in entries:
+        toks = _tokens(e["answer"])
+        tok_map[e["id"]] = toks
+        for t in toks:
+            df[t] = df.get(t, 0) + 1
+    result = (entries, tok_map, df)
+    _kb_index_cache[key] = result
+    return result
 
 
 def search_scored(query: str, limit: int = 3, confirmed_only: bool = False) -> list[tuple[int, dict]]:
@@ -66,17 +105,14 @@ def pick_card(question: str, spoken: str, confirmed_only: bool = False) -> tuple
     """The fact to show for this exchange, or None. Call again as more of the answer arrives."""
     if not spoken.strip() or DECLINE.search(spoken):
         return None
-    entries = _entries(confirmed_only)
-    df: dict[str, int] = {}
-    for e in entries:
-        for t in _tokens(e["answer"]):
-            df[t] = df.get(t, 0) + 1
+    entries, tok_map, df = _card_index(confirmed_only)
     said = _tokens(spoken)
     asked = {e["id"]: s for s, e in search_scored(question, limit=len(entries), confirmed_only=confirmed_only)}
     echoed = {e["id"]: s for s, e in search_scored(spoken, limit=len(entries), confirmed_only=confirmed_only)}
     best = None
     for e in entries:
-        a, q, k = _answer_score(e, said, df), asked.get(e["id"], 0), echoed.get(e["id"], 0)
+        a = sum(1 / df[t] for t in tok_map[e["id"]] if t in said)
+        q, k = asked.get(e["id"], 0), echoed.get(e["id"], 0)
         # Shown when the answer clearly comes from this fact, or the answer and question agree on it.
         if a >= 2 or (a >= 1 and (q or k)) or (q and k):
             score = a + 0.5 * k + 0.75 * min(q, 2)
@@ -109,9 +145,12 @@ def suggest_keywords(title: str, answer: str = "") -> list[str]:
 
 
 def _save(entries: list[dict]):
+    global _kb_cache_sig
     data = json.loads(KB_PATH.read_text(encoding="utf-8"))
     data["entries"] = entries
     KB_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _kb_cache_sig = None
+    _kb_index_cache.clear()
 
 
 def upsert(entry: dict) -> dict:
