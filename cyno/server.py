@@ -12,11 +12,13 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
@@ -52,17 +54,35 @@ bus.state["wake_settings"] = wake.load_settings()  # wake-word + crowd filter se
 webrtc = SmallWebRTCRequestHandler()
 
 
+async def _watch_internet():
+    """Periodically check real internet connectivity and push changes to displays over StateBus."""
+    from cyno.voice import is_online
+
+    while True:
+        try:
+            online = await is_online(timeout=2.0)
+            await bus.update(internet_online=online)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            pass
+        await asyncio.sleep(10)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     wake.start_preload(bus)  # tiny.en + Silero VAD (~75 MB); server is usable immediately
     asyncio.create_task(greeting.prepare())  # record the online greeting once
+    net_task = asyncio.create_task(_watch_internet())
     kiosk.publish_token()  # lets Cyno Control open and close the locked chest screen
     yield
+    net_task.cancel()
     kiosk.close()  # don't leave a locked window behind when Cyno stops
     await webrtc.close()
 
 
 app = FastAPI(title="Cyno Brain", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 @app.websocket("/ws")
@@ -206,10 +226,12 @@ if os.getenv("CYNO_DEBUG") == "1":
     @app.post("/api/debug/outage")
     async def debug_outage(body: dict):
         """Rehearse a Wi-Fi drop: {"blocked": true} cuts Gemini, {"blocked": false} restores it."""
-        from cyno.voice import simulate_outage
+        from cyno.voice import is_online, simulate_outage
 
-        await simulate_outage(bool(body.get("blocked")))
-        return {"gemini_blocked": bool(body.get("blocked"))}
+        blocked = bool(body.get("blocked"))
+        await simulate_outage(blocked)
+        await bus.update(internet_online=False if blocked else await is_online(timeout=2.0))
+        return {"gemini_blocked": blocked}
 
 
 @app.get("/api/face-frame")
@@ -460,16 +482,21 @@ async def prepare_greeting():
     return {"ok": True}
 
 
-@app.get("/api/qr")
-async def qr(data: str):
-    """QR code (SVG) for a fact's link, made locally so it also works offline."""
+@lru_cache(maxsize=64)
+def _render_qr_svg(data: str) -> bytes:
     import io
 
     import segno
 
     buf = io.BytesIO()
     segno.make(data, error="m").save(buf, kind="svg", scale=10, border=2, dark="#000", light="#fff")
-    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
+    return buf.getvalue()
+
+
+@app.get("/api/qr")
+async def qr(data: str):
+    """QR code (SVG) for a fact's link, made locally so it also works offline."""
+    return Response(_render_qr_svg(data), media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.get("/")

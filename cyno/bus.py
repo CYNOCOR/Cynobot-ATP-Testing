@@ -25,6 +25,7 @@ DEFAULT_STATE = {
     "session_end": None,  # "idle" | "single_turn" when Cyno returns to standby
     "wake_status": "OFF",  # OFF | LOADING | LISTENING | TRIGGERED
     "wake_last": None,  # {"phrase": str, "ts": int}
+    "internet_online": None,  # True | False | None (checking)
     "chest_ui": {"screen": "home", "game_id": None, "minimised": False, "card_title": None, "ack_ts": 0},
     "wordchain": {"active": False, "paused": False, "bot_word": "", "expected_letter": "", "chain": [], "score": 0, "last_feedback": "", "last_heard": "", "status": "idle"},
 }
@@ -56,21 +57,29 @@ class StateBus:
     def disconnect(self, ws: WebSocket):
         self._clients.discard(ws)
 
+    async def _broadcast(self, payload: str, exclude: WebSocket | None = None):
+        async with self._lock:
+            targets = [ws for ws in self._clients if ws is not exclude]
+            if not targets:
+                return
+            if len(targets) == 1:
+                try:
+                    await targets[0].send_text(payload)
+                except Exception:
+                    self._clients.discard(targets[0])
+                return
+            results = await asyncio.gather(*(ws.send_text(payload) for ws in targets), return_exceptions=True)
+            for ws, res in zip(targets, results):
+                if isinstance(res, Exception):
+                    self._clients.discard(ws)
+
     async def update(self, sticky: bool = True, **changes):
         """Merge changes into the state and broadcast if anything changed."""
         if all(self.state.get(k) == v for k, v in changes.items()):
             return
         self.state.update(changes)
-        payload = self._payload(sticky)
-        async with self._lock:
-            dead = []
-            for ws in self._clients:
-                try:
-                    await ws.send_text(payload)
-                except Exception:
-                    dead.append(ws)
-            for ws in dead:
-                self._clients.discard(ws)
+        if self._clients:
+            await self._broadcast(self._payload(sticky))
         logger.debug(f"state -> {changes}")
 
     # Face moments (hearts, a wink, a laugh...): a one-off expression the head screen shows
@@ -84,15 +93,7 @@ class StateBus:
     async def relay_level(self, sender: WebSocket, level: float):
         """Cynobot's voice loudness, measured by the chest page as it plays: passed straight to
         the other displays (the face's mouth follows it). Not stored in the state."""
+        if len(self._clients) <= 1:
+            return
         payload = json.dumps({"type": "CYNO_LEVEL", "v": round(max(0.0, min(1.0, level)), 3)})
-        async with self._lock:
-            dead = []
-            for ws in self._clients:
-                if ws is sender:
-                    continue
-                try:
-                    await ws.send_text(payload)
-                except Exception:
-                    dead.append(ws)
-            for ws in dead:
-                self._clients.discard(ws)
+        await self._broadcast(payload, exclude=sender)

@@ -88,18 +88,37 @@ STRICT_TEMPERATURE = 0.2
 STRICT_SOCIAL_TEMPERATURE = 0.5
 
 
+_cache_sig: tuple[int, int] | None = None
+_cache_data: dict | None = None
+
+
+def _file_sig() -> tuple[int, int] | None:
+    try:
+        st = PATH.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def load() -> dict:
+    global _cache_sig, _cache_data
+    sig = _file_sig()
+    if _cache_data is not None and sig == _cache_sig:
+        return dict(_cache_data)
     try:
         data = json.loads(PATH.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         data = {}
     out = {k: data.get(k, v) for k, v in DEFAULTS.items()}
     out["greeting"] = out["greeting"] or DEFAULTS["greeting"]
-    return out
+    _cache_sig = sig
+    _cache_data = out
+    return dict(out)
 
 
 def save(greeting: str, instructions: str, strict: bool | None = None, on_topic: bool | None = None,
          social: bool | None = None):
+    global _cache_sig, _cache_data
     current = load()
     current["greeting"] = greeting.strip() or DEFAULTS["greeting"]
     current["instructions"] = instructions.strip()
@@ -110,6 +129,8 @@ def save(greeting: str, instructions: str, strict: bool | None = None, on_topic:
     if social is not None:
         current["social"] = bool(social)
     PATH.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _cache_sig = None
+    _cache_data = None
 
 
 def instructions_block() -> str:

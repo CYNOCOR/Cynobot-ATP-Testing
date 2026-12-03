@@ -163,10 +163,27 @@ def open_locked(url: str):
 def close():
     global _proc
     if _proc is not None and _proc.poll() is None:
+        children = []
+        try:
+            import psutil
+
+            children = psutil.Process(_proc.pid).children(recursive=True)
+            for child in children:
+                try:
+                    child.terminate()
+                except psutil.Error:
+                    pass
+        except Exception:
+            pass
         _proc.terminate()
         try:
             _proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
+            for child in children:
+                try:
+                    child.kill()
+                except Exception:
+                    pass
             _proc.kill()
     _proc = None
 

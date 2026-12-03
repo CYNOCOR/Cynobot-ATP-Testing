@@ -48,8 +48,17 @@ _reasons: dict[str, str] = {}  # key_id -> last error summary
 _switches_today: int = 0
 
 
+_key_id_cache: dict[str, str] = {}
+_usage_cache: dict | None = None
+_usage_sig: tuple[int, int] | None = None
+
+
 def _key_id(key: str) -> str:
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    kid = _key_id_cache.get(key)
+    if kid is None:
+        kid = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+        _key_id_cache[key] = kid
+    return kid
 
 
 def _key_hint(key: str) -> str:
@@ -203,21 +212,41 @@ def reset_cooldowns():
 # ---- Daily token & session usage persistence (data/usage.json) -----------------------
 
 
+def _usage_file_sig() -> tuple[int, int] | None:
+    try:
+        st = USAGE_PATH.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def _load_usage_file() -> dict:
+    global _usage_cache, _usage_sig
     today = date.today().isoformat()
+    sig = _usage_file_sig()
+    if _usage_cache is not None and _usage_cache.get("date") == today and sig == _usage_sig:
+        return _usage_cache
     try:
         data = json.loads(USAGE_PATH.read_text(encoding="utf-8"))
         if data.get("date") == today:
+            _usage_cache = data
+            _usage_sig = sig
             return data
     except (OSError, ValueError):
         pass
-    return {"date": today, "total_sessions": 0, "total_turns": 0, "total_tokens": 0, "keys": {}}
+    fresh = {"date": today, "total_sessions": 0, "total_turns": 0, "total_tokens": 0, "keys": {}}
+    _usage_cache = fresh
+    _usage_sig = sig
+    return fresh
 
 
 def _save_usage_file(data: dict):
+    global _usage_cache, _usage_sig
     try:
         USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
         USAGE_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        _usage_cache = data
+        _usage_sig = _usage_file_sig()
     except OSError:
         pass
 

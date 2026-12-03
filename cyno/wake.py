@@ -65,7 +65,31 @@ def _default_idle_secs() -> int:
     return DEFAULTS["idle_secs"]
 
 
+_settings_cache: dict | None = None
+_settings_sig: tuple[int, int] | None = None
+_settings_checked_at: float = 0.0
+_settings_lock = threading.Lock()
+
+
+def _settings_file_sig() -> tuple[int, int] | None:
+    try:
+        st = SETTINGS_PATH.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def load_settings() -> dict:
+    global _settings_cache, _settings_sig, _settings_checked_at
+    now = time.monotonic()
+    with _settings_lock:
+        if _settings_cache is not None and (now - _settings_checked_at) < 0.5:
+            return dict(_settings_cache)
+        sig = _settings_file_sig()
+        _settings_checked_at = now
+        if _settings_cache is not None and sig == _settings_sig:
+            return dict(_settings_cache)
+
     try:
         raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -86,7 +110,7 @@ def load_settings() -> dict:
         except (TypeError, ValueError):
             return default
 
-    return {
+    parsed = {
         "enabled": _bool("enabled"),
         "follow_up": _bool("follow_up"),
         "idle_secs": _int("idle_secs", 0, 600, _default_idle_secs()),
@@ -96,15 +120,27 @@ def load_settings() -> dict:
         "no_interruptions": _bool("no_interruptions"),
         "gemini_vad_low": _bool("gemini_vad_low"),
     }
+    with _settings_lock:
+        _settings_cache = parsed
+        _settings_sig = _settings_file_sig()
+        _settings_checked_at = time.monotonic()
+    return dict(parsed)
 
 
 def save_settings(changes: dict) -> dict:
+    global _settings_cache, _settings_sig, _settings_checked_at
+    with _settings_lock:
+        _settings_checked_at = 0.0
     cur = load_settings()
     for k in DEFAULTS:
         if k in changes:
             cur[k] = changes[k]
     DATA.mkdir(parents=True, exist_ok=True)
     SETTINGS_PATH.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
+    with _settings_lock:
+        _settings_cache = None
+        _settings_sig = None
+        _settings_checked_at = 0.0
     return load_settings()
 
 
@@ -251,12 +287,13 @@ def start_preload(bus=None):
 
 def rms_level(pcm: bytes) -> float:
     """Normalized RMS energy in [0.0, 1.0] for 16-bit signed little-endian PCM."""
-    if len(pcm) < 2:
+    n = len(pcm) - (len(pcm) % 2)
+    if n < 2:
         return 0.0
-    samples = np.frombuffer(pcm[: len(pcm) - (len(pcm) % 2)], dtype=np.int16).astype(np.float32) / 32768.0
+    samples = np.frombuffer(pcm, dtype=np.int16, count=n // 2).astype(np.float32)
     if samples.size == 0:
         return 0.0
-    return float(np.sqrt(np.mean(samples * samples)))
+    return float(np.sqrt(float(np.dot(samples, samples)) / samples.size)) / 32768.0
 
 
 def report_mic(rms: float, gate: float, passed: bool, source: str):
@@ -372,22 +409,38 @@ class WakeListener:
             self._ring_bytes -= len(self._ring.popleft())
 
     def _snapshot_ring(self, max_secs: float = 2.6) -> bytes:
-        raw = b"".join(self._ring)
         keep = int(BYTES_PER_SEC * max_secs)
         keep -= keep % 2
+        if keep <= 0 or not self._ring:
+            return b""
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in reversed(self._ring):
+            chunks.append(chunk)
+            total += len(chunk)
+            if total >= keep:
+                break
+        chunks.reverse()
+        raw = b"".join(chunks)
         return raw[-keep:] if len(raw) > keep else raw
 
     def _eval_vad(self, pcm: bytes, vad_conf: float) -> bool:
         self._vad_buf.extend(pcm)
         voiced = False
-        while len(self._vad_buf) >= VAD_CHUNK_BYTES:
-            frame = bytes(self._vad_buf[:VAD_CHUNK_BYTES])
-            del self._vad_buf[:VAD_CHUNK_BYTES]
+        buf_len = len(self._vad_buf)
+        offset = 0
+        mv = memoryview(self._vad_buf)
+        while offset + VAD_CHUNK_BYTES <= buf_len:
+            frame = bytes(mv[offset : offset + VAD_CHUNK_BYTES])
+            offset += VAD_CHUNK_BYTES
             try:
                 if self._vad.voice_confidence(frame) >= vad_conf:
                     voiced = True
             except Exception:
                 pass
+        mv.release()
+        if offset:
+            del self._vad_buf[:offset]
         return voiced
 
     async def feed(self, pcm: bytes) -> dict | None:
