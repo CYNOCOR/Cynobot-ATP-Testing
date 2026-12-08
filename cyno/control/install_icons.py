@@ -2,12 +2,14 @@
 
 macOS:   puts the Cynocor icon on 'Cyno Control.command' in Finder.
 Windows: creates a 'Cyno Control' shortcut on the Desktop with the Cynocor icon.
+Linux:   installs a branded 'Cyno Control' launcher in the App Menu and on the Desktop.
 
     python -m cyno.control.install_icons
 """
 
 import os
 import platform
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -49,6 +51,54 @@ def windows():
     print(f"[ok] Desktop shortcut: {res.stdout.strip() or 'Cyno Control.lnk'}")
 
 
+def linux():
+    launcher = ROOT / "Cyno Control.sh"
+    icon = ASSETS / "cyno-control-icon.png"
+    q = lambda p: '"' + str(p).replace('"', '\\"') + '"'
+    desktop_entry = (
+        "[Desktop Entry]\n"
+        "Version=1.0\n"
+        "Type=Application\n"
+        "Name=Cyno Control\n"
+        "Comment=Run, watch and configure Cynobot\n"
+        f"Exec={q(launcher)}\n"
+        f"Path={ROOT}\n"
+        f"Icon={icon}\n"
+        "Terminal=false\n"
+        "Categories=Utility;AudioVideo;\n"
+        "StartupNotify=true\n"
+        "StartupWMClass=cyno-control\n"
+    )
+
+    apps_dir = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    app_file = apps_dir / "cyno-control.desktop"
+    app_file.write_text(desktop_entry, encoding="utf-8")
+    app_file.chmod(0o755)
+    print(f"[ok] Application menu launcher: {app_file}")
+
+    # Resolve XDG Desktop directory if present (standard ~/Desktop on Debian XFCE).
+    desktop_dir = Path.home() / "Desktop"
+    if shutil.which("xdg-user-dir"):
+        try:
+            out = subprocess.check_output(["xdg-user-dir", "DESKTOP"], text=True).strip()
+            if out:
+                desktop_dir = Path(out)
+        except Exception:
+            pass
+    if desktop_dir.is_dir():
+        import hashlib
+
+        desk_file = desktop_dir / "Cyno Control.desktop"
+        desk_file.write_text(desktop_entry, encoding="utf-8")
+        desk_file.chmod(0o755)
+        if shutil.which("gio"):
+            digest = hashlib.sha256(desk_file.read_bytes()).hexdigest()
+            subprocess.run(["gio", "set", "-t", "string", str(desk_file), "metadata::xfce-exe-checksum", digest], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["gio", "set", str(desk_file), "metadata::trusted", "true"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"[ok] Desktop shortcut: {desk_file}")
+
+
 if __name__ == "__main__":
     system = platform.system()
     try:
@@ -56,5 +106,7 @@ if __name__ == "__main__":
             mac()
         elif system == "Windows":
             windows()
+        elif system == "Linux":
+            linux()
     except Exception as e:  # cosmetic; never fail setup over an icon
         print(f"[!!] Could not set the launcher icon: {e}")

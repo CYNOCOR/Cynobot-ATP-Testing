@@ -39,6 +39,8 @@ hiddenimports = [
     "cyno.devices",
     "cyno.display",
     "cyno.kiosk",
+    "cyno.sync",
+    "cyno.window",
     "cyno.stats",
     "uvicorn.logging",
     "uvicorn.loops",
@@ -52,7 +54,11 @@ hiddenimports = [
     "uvicorn.lifespan.on",
 ]
 
-for pkg in ("pipecat", "faster_whisper", "ctranslate2", "onnxruntime", "pyrnnoise", "av", "aiortc", "segno", "webview", "google.genai"):
+pkgs = ["pipecat", "faster_whisper", "ctranslate2", "onnxruntime", "pyrnnoise", "av", "aiortc", "segno", "webview", "google.genai", "PyQt6"]
+if platform.system() == "Linux":
+    pkgs.append("qtpy")
+
+for pkg in pkgs:
     try:
         d, b, h = collect_all(pkg)
         datas += d

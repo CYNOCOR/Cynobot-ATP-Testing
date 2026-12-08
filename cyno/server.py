@@ -28,7 +28,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 
-from cyno import devices, display, games, greeting, keys, kiosk, knowledge, wake
+from cyno import devices, display, games, greeting, keys, kiosk, knowledge, sync, wake
 from cyno.bus import StateBus
 from cyno.voice import run_voice_session
 
@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent
 FACE_DIR = ROOT / "web" / "face"
 CHEST_DIR = ROOT / "web" / "chest"
 SHARED_DIR = ROOT / "web" / "shared"  # theme.css: colours both screens use
+WEB_ADMIN_DIR = ROOT.parent / "web-admin"
 
 load_dotenv(ROOT.parent / ".env", override=True)
 
@@ -57,8 +58,10 @@ async def lifespan(app: FastAPI):
     wake.start_preload(bus)  # tiny.en + Silero VAD (~75 MB); server is usable immediately
     asyncio.create_task(greeting.prepare())  # record the online greeting once
     kiosk.publish_token()  # lets Cyno Control open and close the locked chest screen
+    sync.start_worker(bus)  # background Supabase KB/config sync + remote telemetry & commands
     yield
-    kiosk.close()  # don't leave a locked window behind when Cyno stops
+    await sync.stop_worker()
+    kiosk.shutdown_all()  # don't leave wrapped windows or a locked kiosk behind when Cyno stops
     await webrtc.close()
 
 
@@ -191,6 +194,7 @@ async def get_control_summary():
             "mic": wake.mic_meter_snapshot(),
         },
         "keys": keys.status_snapshot(),
+        "sync": sync.get_status(),
     }
 
 
@@ -415,24 +419,26 @@ async def scan_devices():
     return {"ok": True}
 
 
-# ---- locked chest screen (kiosk + PIN) ----
+# ---- native wrapped displays + locked chest screen (kiosk + PIN) ----
 
 
 @app.get("/api/kiosk")
 async def kiosk_status():
-    return kiosk.status()
+    return {**kiosk.status(), "saved_screens": display.load_screens()}
 
 
 @app.post("/api/kiosk/open")
 async def kiosk_open(body: dict):
-    """From Cyno Control: open the chest screen in a locked, full-screen browser window."""
+    """From Cyno Control: open the chest screen in a locked, full-screen window."""
     if not kiosk.token_ok(body.get("token", "")):
         return Response("Not allowed", status_code=403)
+    screens = display.load_screens()
+    screen = body.get("screen", screens.get("chest", "auto"))
     try:
-        kiosk.open_locked(f"http://localhost:{os.getenv('PORT', '7860')}/chest/?kiosk=1")
+        kiosk.open_locked(f"http://localhost:{os.getenv('PORT', '7860')}/chest/?kiosk=1", screen=screen)
     except ValueError as e:
         return Response(str(e), status_code=400)
-    return kiosk.status()
+    return {**kiosk.status(), "saved_screens": screens}
 
 
 @app.post("/api/kiosk/close")
@@ -441,7 +447,7 @@ async def kiosk_close(body: dict):
     if not kiosk.token_ok(body.get("token", "")):
         return Response("Not allowed", status_code=403)
     kiosk.close()
-    return kiosk.status()
+    return {**kiosk.status(), "saved_screens": display.load_screens()}
 
 
 @app.post("/api/kiosk/unlock")
@@ -451,6 +457,69 @@ async def kiosk_unlock(body: dict):
     if result["ok"]:
         asyncio.get_running_loop().call_later(0.6, kiosk.close)  # let the page show "Unlocked" first
     return result
+
+
+@app.get("/api/displays")
+async def displays_status(probe: int = 0):
+    if probe:
+        await asyncio.to_thread(kiosk.query_screens)
+    return {**kiosk.status(), "saved_screens": display.load_screens()}
+
+
+@app.post("/api/displays/open")
+async def displays_open(body: dict):
+    """Open Chest or Face in our shared low-resource wrapped window host (no browser needed)."""
+    if not kiosk.token_ok(body.get("token", "")):
+        return Response("Not allowed", status_code=403)
+    page = "face" if body.get("page") == "face" else "chest"
+    port = os.getenv("PORT", "7860")
+    screens = display.load_screens()
+    screen = body.get("screen", screens.get(page, "auto"))
+    fullscreen = bool(body.get("fullscreen", False))
+    st = await asyncio.to_thread(
+        kiosk.open_display,
+        page,
+        f"http://localhost:{port}/{page}/",
+        fullscreen,
+        screen,
+    )
+    return {**st, "saved_screens": screens}
+
+
+@app.post("/api/displays/close")
+async def displays_close(body: dict):
+    """Close Chest or Face wrapped window without touching the other display."""
+    if not kiosk.token_ok(body.get("token", "")):
+        return Response("Not allowed", status_code=403)
+    page = "face" if body.get("page") == "face" else "chest"
+    st = await asyncio.to_thread(kiosk.close_display, page)
+    return {**st, "saved_screens": display.load_screens()}
+
+
+@app.post("/api/displays/screens")
+async def displays_set_screens(body: dict):
+    """Save preferred monitor index ('auto', '0', '1', ...) for Chest and Face displays."""
+    saved = display.save_screens(body)
+    return {**kiosk.status(), "saved_screens": saved}
+
+
+@app.get("/api/sync")
+async def get_sync_status():
+    return sync.get_status()
+
+
+@app.post("/api/sync/now")
+async def sync_now():
+    """Force an immediate bidirectional sync with Supabase."""
+    return await sync.trigger_sync()
+
+
+@app.post("/api/sync/poke")
+async def sync_poke():
+    """Notify the running sync worker that local Cyno Control edited a file."""
+    if sync._worker is not None:
+        sync._worker.poke()
+    return {"ok": True}
 
 
 @app.post("/api/greeting/prepare")
@@ -480,6 +549,8 @@ async def root():
 app.mount("/face", StaticFiles(directory=FACE_DIR, html=True), name="face")
 app.mount("/chest", StaticFiles(directory=CHEST_DIR, html=True), name="chest")
 app.mount("/shared", StaticFiles(directory=SHARED_DIR), name="shared")
+if WEB_ADMIN_DIR.is_dir():
+    app.mount("/admin", StaticFiles(directory=WEB_ADMIN_DIR, html=True), name="admin")
 knowledge.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=knowledge.MEDIA_DIR), name="media")
 

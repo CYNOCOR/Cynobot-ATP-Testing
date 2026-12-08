@@ -106,3 +106,43 @@ def save_life(life: dict) -> dict:
     data["face_life"] = life
     PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return life
+
+
+# ---- multi-monitor placement (native wrapped windows) ----
+# "auto": Chest uses primary monitor, Face prefers secondary monitor if 2+ displays exist.
+# Or a monitor index string ("0", "1", ...) chosen in Cyno Control.
+DEFAULT_SCREENS = {"chest": "auto", "face": "auto"}
+
+
+def _clean_screen_val(value) -> str:
+    if value is None or value == "" or str(value).strip().lower() == "auto":
+        return "auto"
+    try:
+        idx = int(value)
+        if 0 <= idx <= 15:
+            return str(idx)
+    except (TypeError, ValueError):
+        pass
+    return "auto"
+
+
+def load_screens() -> dict:
+    try:
+        raw = json.loads(PATH.read_text(encoding="utf-8")).get("display_screens") or {}
+    except (OSError, ValueError):
+        raw = {}
+    return {k: _clean_screen_val(raw.get(k)) for k in DEFAULT_SCREENS}
+
+
+def save_screens(choice: dict) -> dict:
+    cur = load_screens()
+    for k in DEFAULT_SCREENS:
+        if k in choice:
+            cur[k] = _clean_screen_val(choice[k])
+    try:
+        data = json.loads(PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data["display_screens"] = cur
+    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return cur

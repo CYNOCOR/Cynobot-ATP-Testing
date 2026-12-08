@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "follow_up": true,
+  "idle_secs": 25,
+  "mic_gate": 0.015,
+  "vad_confidence": 0.65,
+  "noise_suppression": true,
+  "no_interruptions": false,
+  "gemini_vad_low": true
+}

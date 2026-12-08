@@ -425,12 +425,14 @@
       <div>
         <h2>Displays</h2>
         <div class="card group">
-          <div class="row"><div class="row-main"><div class="row-title">Chest touchscreen</div><div class="row-sub">Microphone, speaker, captions and info cards</div></div><button class="btn" data-open="chest">Open</button></div>
+          <div class="row"><div class="row-main"><div class="row-title">Chest touchscreen</div><div class="row-sub" id="chestDispSub">Microphone, speaker, captions and info cards</div></div>
+            <div class="align-ctl"><select class="field" id="selChestScreen" style="width:195px;display:none"><option value="auto">Screen: Automatic</option></select><button class="btn" id="btnCloseChest" style="display:none">Close</button><button class="btn" id="btnOpenChest" data-open="chest">Open</button></div></div>
           <div class="row"><div class="row-main"><div class="row-title">Locked chest screen</div><div class="row-sub" id="kioskSub">Full screen with no close button, so visitors can't close it. To unlock on the screen: tap the CYNOBOT logo 3 times, hold it for 10 seconds, then enter the PIN. Or unlock from here.</div></div>
             <div class="align-ctl"><input class="field" id="fKioskPin" type="password" inputmode="numeric" maxlength="8" placeholder="New PIN" style="width:110px" autocomplete="off" /><button class="btn" id="btnKioskPin">Set PIN</button><button class="btn primary" id="btnKiosk">Open locked</button></div></div>
           <div class="row"><div class="row-main"><div class="row-title">Chest background</div><div class="row-sub" id="sceneSub">The moving particle scene on the new chest screen. Lower it if the screen feels slow.</div></div>
             <select class="field" id="selScene" style="width:240px"><option value="auto">Automatic (recommended)</option><option value="full">Full: most particles</option><option value="light">Light: fewest particles</option><option value="off">Off: plain background</option></select></div>
-          <div class="row"><div class="row-main"><div class="row-title">Face display</div><div class="row-sub">Second screen. Press F for fullscreen.</div></div><button class="btn" data-open="face">Open</button></div>
+          <div class="row"><div class="row-main"><div class="row-title">Face display</div><div class="row-sub" id="faceDispSub">Second screen. Press F or F11 for fullscreen.</div></div>
+            <div class="align-ctl"><select class="field" id="selFaceScreen" style="width:195px;display:none"><option value="auto">Screen: Automatic</option></select><button class="btn" id="btnCloseFace" style="display:none">Close</button><button class="btn" id="btnFaceFull" style="display:none">Fullscreen</button><button class="btn" id="btnOpenFace" data-open="face">Open</button></div></div>
           <div class="row"><div class="row-main"><div class="row-title">Eye style</div><div class="row-sub">How the face's eyes look. Every expression (hearts, stars, a laugh, a wink...) works with both.</div></div>
             <select class="field" id="selEyes" style="width:180px"><option value="rings">Sparkle rings</option><option value="pills">Pills</option></select></div>
           <div class="row"><div class="row-main"><div class="row-title">Calm face</div><div class="row-sub">Stops the face glancing around, breathing and hopping, and blinks steadily. Expressions still show.</div></div><label class="switch"><input type="checkbox" id="swCalm" /><span></span></label></div>
@@ -531,6 +533,19 @@
         <h2>Wake word · on this computer</h2>
         <div class="card group">
           <div class="row"><div class="row-main"><div class="row-title">Local wake-word model</div><div class="row-sub">tiny.en (~75 MB RAM) is fastest; base.en is slightly more accurate</div></div><select class="field" data-key="WAKE_WHISPER_MODEL"></select></div>
+        </div>
+      </div>
+
+      <div>
+        <h2>Cloud Sync · Supabase</h2>
+        <div class="card group">
+          <div class="row"><div class="row-main"><div class="row-title">Status</div><div class="row-sub" id="cloudSub">Syncs Knowledge Base, media, persona & remote controls with the Web Admin Dashboard</div></div>
+            <div style="display:flex;align-items:center;gap:10px"><span class="status" id="cloudBadge"><span class="dot"></span>Not configured</span><button class="btn primary" id="btnCloudSync">Sync now</button></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">Robot ID</div><div class="row-sub">Matches this unit in the Web Admin Dashboard (e.g. <code>iit-main</code>)</div></div><input class="field" id="fCloudRobotId" placeholder="iit-main" /></div>
+          <div class="row"><div class="row-main"><div class="row-title">Supabase URL</div></div><input class="field" id="fCloudUrl" placeholder="https://your-project.supabase.co" /></div>
+          <div class="row"><div class="row-main"><div class="row-title">Publishable API key</div></div><input class="field" id="fCloudKey" placeholder="sb_publishable_..." autocomplete="off" spellcheck="false" /></div>
+          <div class="row"><div class="row-main"><div class="row-title">Robot sync token</div><div class="row-sub" id="cloudTokSub">Generated in Web Admin → Fleet & Access</div></div>
+            <div class="key-wrap"><input class="field" type="password" id="fCloudToken" placeholder="Paste cyno_rt_... token" autocomplete="off" spellcheck="false" /><button class="btn" id="btnSaveCloud">Save Cloud</button></div></div>
         </div>
       </div>
 
@@ -736,7 +751,25 @@ $('btnRestart').addEventListener('click', async () => { toast('Restarting…'); 
 // ---------- controls ----------
 document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', async () => {
   if (!lastStatus || !lastStatus.server.running) return toast('Start Cyno first');
-  await call('open_display', b.dataset.open);
+  const r = await call('open_display', b.dataset.open, false);
+  if (r && r.ok) loadKiosk(false);
+}));
+$('btnFaceFull').addEventListener('click', async () => {
+  if (!lastStatus || !lastStatus.server.running) return toast('Start Cyno first');
+  const r = await call('open_display', 'face', true);
+  if (r && r.ok) loadKiosk(false);
+});
+$('btnCloseChest').addEventListener('click', async () => {
+  const r = await call('close_display', 'chest');
+  if (r && r.ok) { toast('Chest window closed'); loadKiosk(false); }
+});
+$('btnCloseFace').addEventListener('click', async () => {
+  const r = await call('close_display', 'face');
+  if (r && r.ok) { toast('Face window closed'); loadKiosk(false); }
+});
+['selChestScreen', 'selFaceScreen'].forEach(id => $(id).addEventListener('change', async () => {
+  const r = await call('set_display_screens', { chest: $('selChestScreen').value, face: $('selFaceScreen').value });
+  if (r && r.ok) toast('Display screen saved');
 }));
 $('segExpr').addEventListener('click', async (e) => {
   const v = e.target.dataset.v; if (!v) return;
@@ -874,31 +907,59 @@ $('btnScanDev').addEventListener('click', async () => {
   if (r && r.ok) { toast('Looking for devices on the chest screen…'); setTimeout(loadDevices, 2500); setTimeout(loadDevices, 6000); }
 });
 document.querySelector('[data-page="controls"]').addEventListener('click', loadDevices);
-// ---------- locked chest screen ----------
+// ---------- native wrapped displays + locked chest screen ----------
 let kioskState = null;
-async function loadKiosk() {
-  const k = await call('kiosk_status'); if (!k) return;
+function fillScreenPicker(sel, screens, chosen, autoLabel) {
+  if (!screens || screens.length < 2) { sel.style.display = 'none'; return; }
+  sel.style.display = '';
+  if (document.activeElement === sel) return;
+  sel.innerHTML = `<option value="auto">${autoLabel}</option>` + screens.map(s =>
+    `<option value="${s.index}">${s.index + 1}: ${s.name} (${s.width}×${s.height}${s.primary ? ', main' : ''})</option>`
+  ).join('');
+  sel.value = [...sel.options].some(o => o.value === String(chosen)) ? String(chosen) : 'auto';
+}
+async function loadKiosk(probe = false) {
+  const k = await call('kiosk_status', Boolean(probe)); if (!k) return;
   kioskState = k;
+  const wins = k.windows || {};
+  const chestWin = wins.chest || {};
+  const faceWin = wins.face || {};
+  const saved = k.saved_screens || { chest: 'auto', face: 'auto' };
+  $('chestDispSub').textContent = k.native
+    ? 'Wrapped native window (low RAM, no browser) · Mic, speaker, captions and cards'
+    : 'Microphone, speaker, captions and info cards';
+  $('faceDispSub').textContent = k.native
+    ? 'Wrapped native window (shared engine) · Press F or F11 for fullscreen'
+    : 'Second screen. Press F for fullscreen.';
+  $('btnFaceFull').style.display = k.native ? '' : 'none';
+  $('btnCloseChest').style.display = (k.native && chestWin.open && !chestWin.kiosk) ? '' : 'none';
+  $('btnCloseFace').style.display = (k.native && faceWin.open) ? '' : 'none';
+  $('btnOpenChest').textContent = (k.native && chestWin.open) ? 'Focus' : 'Open';
+  $('btnOpenFace').textContent = (k.native && faceWin.open) ? 'Focus' : 'Open';
+  fillScreenPicker($('selChestScreen'), k.screens, saved.chest, 'Screen: Main');
+  fillScreenPicker($('selFaceScreen'), k.screens, saved.face, 'Screen: 2nd display');
+
   $('btnKiosk').textContent = k.open ? 'Unlock and close' : 'Open locked';
   $('btnKiosk').classList.toggle('primary', !k.open);
   $('fKioskPin').placeholder = k.has_pin ? 'Change PIN' : 'New PIN';
-  $('kioskSub').textContent = !k.browser ? 'Needs Google Chrome or Microsoft Edge on this computer.'
+  $('kioskSub').textContent = !k.browser ? 'Install PyQt6-WebEngine (setup-linux.sh) or Google Chrome / Microsoft Edge.'
     : !k.has_pin ? 'Set a 4 to 8 digit staff PIN first. Visitors then can\'t close the screen; staff unlock it with the PIN.'
     : k.open ? 'The chest screen is locked. On it, tap the CYNOBOT logo 3 times, then hold it for 10 seconds and enter the PIN. Or unlock it from here.'
-    : 'Full screen with no close button, so visitors can\'t close it. To unlock on the screen: tap the CYNOBOT logo 3 times, hold it for 10 seconds, then enter the PIN. Or unlock from here.';
+    : (k.native ? 'Locked native fullscreen window (blocks Alt+F4 and window close). ' : 'Full screen with no close button, so visitors can\'t close it. ') +
+      'To unlock on the screen: tap the CYNOBOT logo 3 times, hold it for 10 seconds, then enter the PIN. Or unlock from here.';
 }
 $('btnKioskPin').addEventListener('click', async () => {
   const r = await call('set_kiosk_pin', $('fKioskPin').value);
-  if (r && r.ok) { $('fKioskPin').value = ''; toast('PIN saved'); loadKiosk(); }
+  if (r && r.ok) { $('fKioskPin').value = ''; toast('PIN saved'); loadKiosk(false); }
 });
 $('btnKiosk').addEventListener('click', async () => {
   if (!lastStatus || !lastStatus.server.running) return toast('Start Cyno first');
   const r = await call(kioskState && kioskState.open ? 'close_kiosk' : 'open_kiosk');
   if (r && r.ok) toast(r.open ? 'Chest screen opened and locked' : 'Chest screen unlocked and closed');
-  loadKiosk();
+  loadKiosk(false);
 });
-document.querySelector('[data-page="controls"]').addEventListener('click', loadKiosk);
-setInterval(() => { if ($('controls').classList.contains('active')) loadKiosk(); }, 4000);
+document.querySelector('[data-page="controls"]').addEventListener('click', () => loadKiosk(true));
+setInterval(() => { if ($('controls').classList.contains('active')) loadKiosk(false); }, 4000);
 // ---------- chest background ----------
 async function loadScene() {
   const r = await call('get_chest_scene'); if (!r) return;
@@ -1144,7 +1205,38 @@ async function loadSettings() {
   $('fKey').value = '';
   $('fKey').placeholder = settings.api_key.set ? `Saved key ${settings.api_key.hint}` : 'Paste your key';
   loadKeyPool();
+  loadCloudSync();
 }
+function renderCloudSync(c) {
+  if (!c) return;
+  $('fCloudRobotId').value = c.robot_id || 'iit-main';
+  $('fCloudUrl').value = c.url || '';
+  $('fCloudKey').value = c.supabase_key || '';
+  $('fCloudToken').value = '';
+  $('fCloudToken').placeholder = c.token_hint ? `Saved token ${c.token_hint}` : 'Paste cyno_rt_... token';
+  const ok = Boolean(c.configured && !c.last_error);
+  const label = !c.configured ? 'Not configured' : c.last_error ? 'Sync warning' : (c.realtime ? `Live · rev #${c.revision || 0}` : `Ready · rev #${c.revision || 0}`);
+  setStatus($('cloudBadge'), ok, label);
+  const ago = c.last_sync_at ? `${Math.max(0, Math.round(Date.now() / 1000 - c.last_sync_at))}s ago` : 'not synced yet';
+  $('cloudSub').textContent = !c.configured
+    ? 'Enter your Supabase project details below to manage Cynobot from anywhere on the web.'
+    : c.last_error
+      ? `Last error: ${c.last_error}`
+      : `Robot "${c.robot_id}" · Revision #${c.revision || 0} · Last synced ${ago}${c.pending_local ? ' · Local edits queued' : ''}`;
+}
+async function loadCloudSync() {
+  const c = await call('get_cloud_sync');
+  if (c) renderCloudSync(c);
+}
+$('btnSaveCloud').addEventListener('click', async () => {
+  const r = await call('save_cloud_sync', $('fCloudUrl').value, $('fCloudKey').value, $('fCloudRobotId').value, $('fCloudToken').value || null, 45);
+  if (r && r.ok) { renderCloudSync(r); toast('Cloud sync settings saved'); }
+});
+$('btnCloudSync').addEventListener('click', async () => {
+  toast('Syncing with Supabase…');
+  const r = await call('sync_cloud_now');
+  if (r && r.ok) { renderCloudSync(r); loadKnowledge(); toast(`Synced (rev #${r.revision || 0})`); }
+});
 function renderKeyPool(pool) {
   const box = $('keyPoolList');
   if (!pool || !pool.keys || !pool.keys.length) {
@@ -1269,7 +1361,7 @@ async function boot() {
 }
 window.addEventListener('pywebviewready', boot);
 setTimeout(() => { if (!booted && window.pywebview && window.pywebview.api) boot(); }, 1500);
-setTimeout(() => { if (!booted) showStatusError('The app window could not reach its Python backend. Close Cyno Control and open it again; if it repeats, run update-windows.bat.'); }, 6000);
+setTimeout(() => { if (!booted) showStatusError('The app window could not reach its Python backend. Close Cyno Control and open it again; if it repeats, run the update script (update-linux.sh, update-mac.sh, or update-windows.bat).'); }, 6000);
 </script>
 </body>
 </html>

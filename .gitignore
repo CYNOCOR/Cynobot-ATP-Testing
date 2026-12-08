@@ -9,5 +9,11 @@ data/greeting_cache/
 data/game_scores.json
 data/kiosk.json
 data/kiosk_profile/
+data/display_profile/
+data/sync_state.json
+data/sync_outbox.json
 data/usage.json
 cyno-control-error.log
+android/.gradle/
+android/build/
+android/app/build/

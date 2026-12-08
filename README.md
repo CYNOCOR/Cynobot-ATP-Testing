@@ -104,10 +104,11 @@ flowchart LR
 - **5 Touch Games**: Brain Riddles, Memory Match, Picture Puzzle, Find Your Degree quiz, and **Cyno Run** (`runner.js`, endless neon runner).
 - **Action Verifier & Live Chest UI Tracker**: `POST /api/chest-ui` acknowledges every `game_request` (with a 1.2 s retry watchdog), full-turn `games.voice_request()` handles split transcripts, and `games.bot_action()` + `SCREEN_PROMISE_RE` guarantee that whenever Cynobot says it opened/resumed/closed a game or showed a map/QR card, the chest screen executes it.
 
-### 6. Dual Displays, Kiosk PIN Lock & Knowledge Base
-- **Chest Screen (`/chest/`)**: 3D firing-neuron idle brain (`brain.js`), WebGL audio-reactive particles (`particles.js`), floating glass info cards with local SVG QR codes (`/api/qr`) and campus media (`/media/`), plus Chrome/Edge kiosk mode locked behind a salted-hash staff PIN (`cyno/kiosk.py`).
+### 6. Dual Displays, Zero-Browser Wrapped Windows & Knowledge Base
+- **Native Wrapped Display Host (`cyno/window.py`)**: Across **Windows, macOS, and Debian/Linux**, Cynobot runs both **Chest** and **Face** inside a **single shared low-RAM native window process** — zero external Chrome/Edge/Firefox required, sharing one GPU/network engine, capping JS heap & RAM HTTP cache, auto-granting localhost mic/camera permissions, supporting per-app speaker selection (`setSinkId`), multi-monitor placement, and true locked fullscreen kiosk mode (blocking Alt+F4 / close until unlocked by staff PIN or Cyno Control).
+- **Chest Screen (`/chest/`)**: 3D firing-neuron idle brain (`brain.js`), WebGL audio-reactive particles (`particles.js`), floating glass info cards with local SVG QR codes (`/api/qr`) and campus media (`/media/`), plus kiosk mode locked behind a salted-hash staff PIN (`cyno/kiosk.py`).
 - **Face Screen (`/face/`)**: Glowing animated eyes (Sparkle Rings or Pills), mouth synced to live voice level, contextual emotion moments (hearts, wink, laugh, sparkle, thumbs-up, dizzy, confused, grumpy), and automatic dozing/waking.
-- **Editable Knowledge Base (`data/knowledge.json`)**: Manage confirmed IIT facts, pictures, QR links, strict accuracy rules, and social-chat boundaries live in Cyno Control.
+- **Editable Knowledge Base (`data/knowledge.json`) & Cloud Sync (`cyno/sync.py`, `web-admin/`)**: Manage confirmed IIT facts, pictures, QR links, persona guardrails, games, live controls, and write-only backup API keys either locally in **Cyno Control** or from anywhere on the web via **Cyno Cloud Control** (`web-admin/`, backed by Supabase Postgres + Storage + Realtime with `master` / `client_admin` / `editor` / `operator` roles and multi-robot fleet support).
 
 ---
 
@@ -174,8 +175,11 @@ cyno-brain/
 
 | Platform | First-Time Setup | Start Cyno | After `git pull` |
 |---|---|---|---|
+| **Debian / Linux** | `bash setup-linux.sh` | Open **Cyno Control** from Desktop/App Menu (or `bash start-linux.sh` / `bash start-linux.sh --kiosk`) | `bash update-linux.sh` |
 | **macOS** | `bash setup-mac.sh` | Double-click `Cyno Control.command` (or `bash start-mac.sh`) | `bash update-mac.sh` |
 | **Windows** | Double-click `setup-windows.bat` | Double-click `Cyno Control.bat` (or `start-windows.bat`) | Double-click `update-windows.bat` |
+
+For unattended Debian XFCE robot laptops (8 GB RAM `zram` swap, disabled screen sleep, auto-start on login), run `bash packaging/install-linux-appliance.sh` once after `setup-linux.sh`.
 
 Get a free Gemini API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Never commit `.env`.
 

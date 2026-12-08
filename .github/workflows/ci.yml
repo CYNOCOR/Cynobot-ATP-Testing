@@ -26,9 +26,9 @@ jobs:
           .venv/bin/python -m py_compile \
             cyno/assistant.py cyno/bus.py cyno/devices.py cyno/display.py \
             cyno/games.py cyno/greeting.py cyno/keys.py cyno/kiosk.py \
-            cyno/knowledge.py cyno/server.py cyno/setup_env.py cyno/stats.py \
-            cyno/voice.py cyno/wake.py cyno/wordchain.py \
-            cyno/control/app.py cyno/control/envfile.py cyno/control/__main__.py
+            cyno/knowledge.py cyno/server.py cyno/setup_env.py cyno/stats.py cyno/sync.py \
+            cyno/voice.py cyno/wake.py cyno/window.py cyno/wordchain.py \
+            cyno/control/app.py cyno/control/envfile.py cyno/control/install_icons.py cyno/control/__main__.py
 
       - name: Run unit & API verification suite
         run: |
@@ -77,11 +77,21 @@ jobs:
           assert keys.pick_key() is None
           keys.reset_cooldowns()
 
-          # 5. FastAPI endpoints
+          # 5. FastAPI endpoints & wrapped display window manager
+          from cyno import window as cyno_window
+          flags = cyno_window.build_chromium_flags("display")
+          assert "--autoplay-policy=no-user-gesture-required" in flags
+          assert any(f.startswith("--js-flags=--max-old-space-size=") for f in flags)
+
           client = TestClient(server.app)
           assert client.get("/api/state").status_code == 200
           assert client.get("/api/wake").status_code == 200
           assert client.get("/api/keys").status_code == 200
+          assert client.get("/api/sync").status_code == 200
+          assert client.get("/api/displays").status_code == 200
+          r_scr = client.post("/api/displays/screens", json={"chest": "0", "face": "1"})
+          assert r_scr.status_code == 200 and r_scr.json()["saved_screens"] == {"chest": "0", "face": "1"}
+          client.post("/api/displays/screens", json={"chest": "auto", "face": "auto"})
           assert client.post("/api/chest-ui", json={"screen": "game", "game_id": "runner", "ack_ts": 1}).status_code == 200
           assert client.post("/api/wordchain/start").json()["active"] is True
           assert client.post("/api/wordchain/stop").json()["active"] is False

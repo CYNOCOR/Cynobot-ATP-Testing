@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cyno Cloud Control · Cynocor</title>
+  <link rel="icon" type="image/png" href="https://trysldvyygyjxklrlona.supabase.co/storage/v1/object/public/cyno-media/iit-main/cards/cyno-control-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- ================= 1. Sign In / Sign Up Gate ================= -->
+  <div class="auth-wrap" id="authView">
+    <div class="auth-card">
+      <div class="brand-head">
+        <div class="brand-mark"></div>
+        <div class="wordmark"></div>
+      </div>
+      <div>
+        <h1 style="font-size:22px" id="authHeading">Cyno Cloud Control</h1>
+        <p class="lede" id="authSub">Sign in to manage Cynobot's knowledge base, displays and live controls from anywhere.</p>
+      </div>
+      <div class="seg" id="authModeSeg" style="width:100%">
+        <button data-mode="signin" class="on" style="flex:1">Sign In</button>
+        <button data-mode="signup" style="flex:1">Create Account</button>
+      </div>
+      <form class="form-stack" id="authForm">
+        <div class="form-field">
+          <label for="authEmail">Email address</label>
+          <input class="field" type="email" id="authEmail" required placeholder="you@cynocor.com" autocomplete="email" />
+        </div>
+        <div class="form-field">
+          <label for="authPass">Password</label>
+          <input class="field" type="password" id="authPass" required minlength="6" placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <div class="row-sub" id="authNote">The very first account created automatically becomes the <b>Cynocor Master</b> owner.</div>
+        <div class="row-sub" id="authError" style="color:var(--bad)"></div>
+        <button class="btn primary" type="submit" id="btnAuthSubmit" style="padding:10px;justify-content:center">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 2. Pending Authorization Gate ================= -->
+  <div class="auth-wrap hidden" id="unauthView">
+    <div class="auth-card">
+      <div class="brand-head">
+        <div class="brand-mark"></div>
+        <div class="wordmark"></div>
+      </div>
+      <h1 style="font-size:21px">Access Pending</h1>
+      <p class="lede" id="unauthReason">Your account has not been granted access yet.</p>
+      <div class="btn-row">
+        <button class="btn primary" id="btnRecheckAuth">Check Again</button>
+        <button class="btn" id="btnUnauthSignOut">Sign Out</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 3. Main Cloud Dashboard ================= -->
+  <div class="app-shell hidden" id="appView">
+    <aside class="sidebar">
+      <div class="brand-head" style="padding:2px 6px">
+        <div class="brand-mark"></div>
+        <div class="wordmark"></div>
+      </div>
+
+      <div class="robot-box">
+        <label for="selRobot">Active Robot / Unit</label>
+        <select class="robot-select" id="selRobot"></select>
+        <div class="live-line">
+          <span class="dot" id="sideDot"></span>
+          <span id="sideState">Checking…</span>
+        </div>
+      </div>
+
+      <nav class="nav" id="mainNav">
+        <button class="nav-item active" data-page="overview">Overview</button>
+        <button class="nav-item" data-page="knowledge">Knowledge &amp; Persona</button>
+        <button class="nav-item" data-page="games">Games &amp; Puzzles</button>
+        <button class="nav-item" data-page="controls">Live Controls</button>
+        <button class="nav-item" data-page="keys" id="navKeys">API Keys</button>
+        <button class="nav-item" data-page="fleet" id="navFleet">Fleet &amp; Access</button>
+        <button class="nav-item" data-page="audit">Audit Log</button>
+      </nav>
+
+      <div class="user-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span class="role-pill" id="userRolePill">OPERATOR</span>
+          <div class="seg" id="themeSeg">
+            <button data-t="auto" class="on" title="System theme">Auto</button>
+            <button data-t="light" title="Light">☀</button>
+            <button data-t="dark" title="Dark">☾</button>
+          </div>
+        </div>
+        <div id="userEmailLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)"></div>
+        <button class="btn" id="btnSignOut" style="width:100%">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- ================= OVERVIEW ================= -->
+      <section class="page active" id="overview">
+        <div>
+          <h1 id="ovRobotTitle">Overview</h1>
+          <p class="lede" id="ovRobotMeta">Live cloud telemetry and synchronization status.</p>
+        </div>
+
+        <div class="card hero">
+          <div>
+            <h2 id="heroTitle">Waiting for robot telemetry…</h2>
+            <p id="heroSub">Start Cynobot on the robot laptop to stream live status.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="btnForceSync">Sync Robot Now</button>
+            <button class="btn" id="btnReloadBrain">Reload Brain</button>
+          </div>
+        </div>
+
+        <div class="grid">
+          <div class="card stat-card"><div class="stat-label">Voice Mode</div><div class="stat-val" id="stMode">—</div><div class="stat-note" id="stModeNote">—</div></div>
+          <div class="card stat-card"><div class="stat-label">Cloud Revision</div><div class="stat-val" id="stRev">#1</div><div class="stat-note" id="stRevNote">—</div></div>
+          <div class="card stat-card"><div class="stat-label">Avg Response</div><div class="stat-val" id="stDelay">—</div><div class="stat-note" id="stDelayNote">Last 20 turns</div></div>
+          <div class="card stat-card"><div class="stat-label">Conversations</div><div class="stat-val" id="stSessions">0</div><div class="stat-note" id="stWakeNote">0 wake triggers</div></div>
+          <div class="card stat-card"><div class="stat-label">Turns &amp; Lookups</div><div class="stat-val" id="stTurns">0</div><div class="stat-note" id="stKbNote">0 KB matches</div></div>
+          <div class="card stat-card"><div class="stat-label">Robot Laptop</div><div class="stat-val" id="stCpu">—</div><div class="stat-note" id="stMemNote">RAM —</div></div>
+        </div>
+
+        <div>
+          <h2>Live Conversation Snapshot</h2>
+          <div class="card group">
+            <div class="row"><div class="row-main"><div class="row-title">Visitor last said</div><div class="row-sub" id="ovUserSaid">—</div></div></div>
+            <div class="row"><div class="row-main"><div class="row-title">Cynobot last spoke</div><div class="row-sub" id="ovBotSaid">—</div></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= KNOWLEDGE & PERSONA ================= -->
+      <section class="page" id="knowledge">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div>
+            <h1>Knowledge &amp; Persona</h1>
+            <p class="lede">Changes save to Supabase and push to Cynobot automatically (&lt; 1 second when online).</p>
+          </div>
+          <button class="btn primary" id="btnNewFact">+ Add Fact</button>
+        </div>
+
+        <div>
+          <h2>Test Question Lookup</h2>
+          <div class="card pad form-stack">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="field" id="fTestQ" style="flex:1;min-width:220px" placeholder="Ask a visitor question (e.g. Where is the IIT library?)" />
+              <button class="btn primary" id="btnTestQ">Test Lookup</button>
+            </div>
+            <div class="row-sub" id="testQResult">Checks which confirmed facts Cynobot matches using its exact scoring engine.</div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:12px;flex-wrap:wrap">
+            <h2 style="margin:0" id="kbCountHeading">Facts (0)</h2>
+            <input class="field" id="fKbSearch" placeholder="Filter facts or keywords…" style="width:240px" />
+          </div>
+          <div class="card group" id="kbList"></div>
+        </div>
+
+        <div>
+          <h2>Assistant Persona &amp; Guardrails</h2>
+          <div class="card group">
+            <div class="row">
+              <div class="row-main" style="width:100%">
+                <div class="row-title">Opening Greeting Prompt</div>
+                <div class="row-sub" style="margin-bottom:8px">Spoken when a visitor wakes Cynobot or taps to talk.</div>
+                <textarea class="field" id="fGreeting" rows="2"></textarea>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main" style="width:100%">
+                <div class="row-title">Extra Team Instructions</div>
+                <div class="row-sub" style="margin-bottom:8px">Special event notes, open-day directions, or pronunciation hints.</div>
+                <textarea class="field" id="fInstructions" rows="3" placeholder="Optional extra instructions for today…"></textarea>
+              </div>
+            </div>
+            <div class="row"><div class="row-main"><div class="row-title">Strict accuracy mode</div><div class="row-sub">Only state confirmed facts from the Knowledge Base; never guess names, rooms, or fees.</div></div><label class="switch"><input type="checkbox" id="swStrict" checked /><span></span></label></div>
+            <div class="row"><div class="row-main"><div class="row-title">Stay strictly on IIT topic</div><div class="row-sub">Politely decline homework or general trivia unrelated to IIT.</div></div><label class="switch"><input type="checkbox" id="swOnTopic" /><span></span></label></div>
+            <div class="row"><div class="row-main"><div class="row-title">Friendly social chat</div><div class="row-sub">Allow brief small talk and clean robot humour while keeping strict rules for IIT facts.</div></div><label class="switch"><input type="checkbox" id="swSocial" checked /><span></span></label></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary" id="btnSavePersona">Save Persona &amp; Refresh Greeting</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= GAMES & PUZZLES ================= -->
+      <section class="page" id="games">
+        <div>
+          <h1>Games &amp; Puzzles</h1>
+          <p class="lede">Configure interactive chest touchscreen games and upload Picture Puzzle photos.</p>
+        </div>
+
+        <div>
+          <h2>Game Switches &amp; Timers</h2>
+          <div class="card group">
+            <div class="row"><div class="row-main"><div class="row-title">Enable Chest Games</div><div class="row-sub">Master switch for all touchscreen and voice games</div></div><label class="switch"><input type="checkbox" id="swGamesMaster" checked /><span></span></label></div>
+            <div id="gamesToggleRows"></div>
+            <div class="row"><div class="row-main"><div class="row-title">Game sound effects</div><div class="row-sub">Arcade sounds in Cyno Run (does not affect Cynobot's voice)</div></div><label class="switch"><input type="checkbox" id="swGameSound" checked /><span></span></label></div>
+            <div class="row"><div class="row-main"><div class="row-title">Round time limit (seconds)</div></div><input class="field" type="number" id="fGameLimit" min="30" max="900" value="120" style="width:110px" /></div>
+            <div class="row"><div class="row-main"><div class="row-title">Idle auto-close (seconds)</div></div><input class="field" type="number" id="fGameIdle" min="10" max="300" value="30" style="width:110px" /></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary" id="btnSaveGames">Save Games Settings</button></div>
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <h2 style="margin:0">Picture Puzzle Images</h2>
+            <label class="btn primary" id="lblUploadPuzzle" style="cursor:pointer">
+              + Upload Puzzle Image
+              <input type="file" id="filePuzzle" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            </label>
+          </div>
+          <div class="card"><div class="thumb-grid" id="puzzleGrid"></div></div>
+        </div>
+      </section>
+
+      <!-- ================= LIVE CONTROLS ================= -->
+      <section class="page" id="controls">
+        <div>
+          <h1>Live Controls</h1>
+          <p class="lede">Remotely control displays, unlock the kiosk, and calibrate crowd audio filtering.</p>
+        </div>
+
+        <div>
+          <h2>Displays &amp; Remote Kiosk Lock</h2>
+          <div class="card group">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">Locked Chest Kiosk</div>
+                <div class="row-sub" id="ctrlKioskSub">Remotely lock or unlock the fullscreen Chest display without touching the robot.</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn primary" id="btnRemoteLock">Open Locked Kiosk</button>
+                <button class="btn" id="btnRemoteUnlock">Unlock &amp; Close Kiosk</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Chest Touchscreen Window</div><div class="row-sub">Wrapped low-RAM native window on the robot laptop</div></div>
+              <div class="btn-row">
+                <button class="btn" data-rcmd="open_chest">Open</button>
+                <button class="btn" data-rcmd="close_chest">Close</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Head / Face Display Window</div><div class="row-sub">Wrapped native Face window (second display)</div></div>
+              <div class="btn-row">
+                <button class="btn" data-rcmd="open_face_full">Open Fullscreen</button>
+                <button class="btn" data-rcmd="open_face">Open Window</button>
+                <button class="btn" data-rcmd="close_face">Close</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Chest 3D Background</div><div class="row-sub">Lower to Light or Off if FPS is low on an older laptop</div></div>
+              <select class="field" id="selRemoteScene" style="width:210px">
+                <option value="auto">Automatic (recommended)</option>
+                <option value="full">Full particles</option>
+                <option value="light">Light particles</option>
+                <option value="off">Off (plain background)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2>Face Mood &amp; Theme</h2>
+          <div class="card group">
+            <div class="row">
+              <div class="row-main"><div class="row-title">Live Expression Override</div></div>
+              <div class="seg" id="segRemoteExpr">
+                <button data-v="IDLE">Idle</button>
+                <button data-v="HAPPY">Happy</button>
+                <button data-v="THINKING">Thinking</button>
+                <button data-v="SPEAKING">Speaking</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Neon Color Theme</div></div>
+              <div class="seg" id="segRemoteTheme">
+                <button data-v="RED" class="on">Red</button>
+                <button data-v="BLUE">Blue</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Eye Style</div></div>
+              <select class="field" id="selRemoteEyes" style="width:180px">
+                <option value="rings">Sparkle rings</option>
+                <option value="pills">Pills</option>
+              </select>
+            </div>
+            <div class="row">
+              <div class="row-main"><div class="row-title">Calm Face</div><div class="row-sub">Steadier blinks, no idle glances</div></div>
+              <label class="switch"><input type="checkbox" id="swRemoteCalm" /><span></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2>Wake Word &amp; Crowd Noise Calibration</h2>
+          <div class="card group">
+            <div class="row">
+              <div class="row-main" style="width:100%">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <span class="row-title">Live Microphone Level vs. Gate</span>
+                  <code id="lblMicRms">RMS 0.000 / Gate 0.015</code>
+                </div>
+                <div class="meter-bar">
+                  <div class="meter-fill" id="micFill"></div>
+                  <div class="meter-gate" id="micGateTick" style="left:12.5%"></div>
+                </div>
+              </div>
+            </div>
+            <div class="row"><div class="row-main"><div class="row-title">Hands-free wake word (“Hey Cynox” / “Hey Cynobot”)</div></div><label class="switch"><input type="checkbox" id="swWakeEn" checked /><span></span></label></div>
+            <div class="row"><div class="row-main"><div class="row-title">Proximity noise gate (<span id="valMicGate">0.015</span>)</div><div class="row-sub">Raise just above ambient crowd chatter so only nearby visitors trigger Cynobot</div></div><input type="range" id="rngMicGate" min="0" max="0.12" step="0.002" value="0.015" style="width:200px" /></div>
+            <div class="row"><div class="row-main"><div class="row-title">Standby idle timeout (<span id="valIdleSecs">25</span> s)</div></div><input type="range" id="rngIdleSecs" min="5" max="120" step="5" value="25" style="width:200px" /></div>
+            <div class="row"><div class="row-main"><div class="row-title">Neural noise suppression (RNNoise)</div></div><label class="switch"><input type="checkbox" id="swWakeRnn" checked /><span></span></label></div>
+            <div class="row"><div class="row-main"><div class="row-title">Half-duplex (block interruptions while speaking)</div></div><label class="switch"><input type="checkbox" id="swWakeHalf" /><span></span></label></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary" id="btnSaveWake">Apply Audio Settings</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= API KEYS (Master & Client Admin) ================= -->
+      <section class="page" id="keys">
+        <div>
+          <h1>Gemini API Keys</h1>
+          <p class="lede">Monitor key health &amp; daily token usage, or push new backup keys securely to the robot.</p>
+        </div>
+
+        <div>
+          <h2>Push Backup API Keys (Write-Only)</h2>
+          <div class="card pad form-stack">
+            <div class="row-sub">Keys sent here are written directly into the robot's local <code>.env</code> failover pool and <b>immediately scrubbed from Supabase</b> upon acknowledgment. Raw keys are never readable from the database.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="field" type="password" id="fRemoteBackupKeys" style="flex:1;min-width:240px" placeholder="Paste one or more AIza... Gemini keys (comma-separated)" autocomplete="off" />
+              <button class="btn primary" id="btnPushKeys">Push to Robot</button>
+              <button class="btn" id="btnRemoteResetKeys">Reset Cooldowns</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h2 id="remoteKeyHeading">Active Failover Pool</h2>
+          <div class="card group" id="remoteKeyList">
+            <div class="row"><div class="row-sub">Waiting for robot heartbeat…</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= FLEET & ACCESS (Master Only) ================= -->
+      <section class="page" id="fleet">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div>
+            <h1>Fleet &amp; Access Control</h1>
+            <p class="lede">Register new Cynobot units/versions and grant scoped roles to IIT or client staff.</p>
+          </div>
+          <div class="btn-row" id="masterFleetBtns">
+            <button class="btn primary" id="btnOpenNewRobot">+ Add Robot Unit</button>
+            <button class="btn primary" id="btnOpenNewUser">+ Grant User Access</button>
+          </div>
+        </div>
+
+        <div>
+          <h2>Registered Robots &amp; Versions</h2>
+          <div class="card group" id="fleetList"></div>
+        </div>
+
+        <div id="usersSection">
+          <h2>Authorized Accounts &amp; Role Permissions</h2>
+          <div class="card group" id="usersList"></div>
+        </div>
+      </section>
+
+      <!-- ================= AUDIT LOG ================= -->
+      <section class="page" id="audit">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div>
+            <h1>Audit Log</h1>
+            <p class="lede">Recent edits, remote commands, and access changes.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btnRefreshAudit">Refresh</button>
+            <button class="btn danger hidden" id="btnClearAudit">Clear Log</button>
+          </div>
+        </div>
+        <div class="card group" id="auditList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ================= Modal: Add / Edit Fact ================= -->
+  <div class="modal-backdrop hidden" id="factModal">
+    <div class="modal">
+      <h3 id="factModalTitle">Add Fact</h3>
+      <form class="form-stack" id="factForm">
+        <input type="hidden" id="mFactId" />
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mFactTitle">Title *</label>
+            <input class="field" id="mFactTitle" required placeholder="e.g. Library & Study Spaces" />
+          </div>
+          <div class="form-field">
+            <label for="mFactIcon">Chest Particle Shape</label>
+            <select class="field" id="mFactIcon">
+              <option value="">Auto-detect</option>
+              <option value="pin">Location Pin</option>
+              <option value="cap">Graduation Cap</option>
+              <option value="mail">Envelope / Apply</option>
+              <option value="phone">Phone</option>
+              <option value="book">Book / Library</option>
+              <option value="globe">Globe / Partners</option>
+              <option value="people">People / Staff</option>
+              <option value="chip">Robot / Tech</option>
+              <option value="building">Campus Building</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="mFactAnswer">Spoken &amp; Card Answer *</label>
+          <textarea class="field" id="mFactAnswer" rows="4" required placeholder="Exact confirmed answer Cynobot will speak and show…"></textarea>
+        </div>
+        <div class="form-field">
+          <label for="mFactKeywords">Keywords (comma-separated — leave blank to auto-suggest)</label>
+          <input class="field" id="mFactKeywords" placeholder="library, books, study room, opening hours" />
+          <div class="row-sub" id="mOverlapWarn" style="color:var(--warn)"></div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mFactLink">QR Code Link (optional)</label>
+            <input class="field" id="mFactLink" placeholder="https://www.iit.ac.lk/... or mailto:..." />
+          </div>
+          <div class="form-field">
+            <label for="mFactSource">Source / Reference</label>
+            <input class="field" id="mFactSource" placeholder="https://www.iit.ac.lk/ or Front Desk" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mFactImage">Chest Card Picture</label>
+            <select class="field" id="mFactImage"><option value="">None</option></select>
+          </div>
+          <div class="form-field">
+            <label>Or Upload New Picture</label>
+            <input class="field" type="file" id="mFactFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600">
+            <span class="switch"><input type="checkbox" id="mFactVerified" checked /><span></span></span>
+            Confirmed / Verified fact
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn danger hidden" id="btnDeleteFact">Delete</button>
+            <button type="button" class="btn" id="btnCancelFact">Cancel</button>
+            <button type="submit" class="btn primary" id="btnSaveFact">Save Fact</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Register Robot / Token Reveal ================= -->
+  <div class="modal-backdrop hidden" id="robotModal">
+    <div class="modal">
+      <h3 id="robotModalTitle">Register Robot Unit</h3>
+      <form class="form-stack" id="robotForm">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mRobId">Robot ID (slug) *</label>
+            <input class="field" id="mRobId" required pattern="[a-z0-9][a-z0-9_-]{1,48}" placeholder="e.g. iit-galle or cynobot-v2" />
+          </div>
+          <div class="form-field">
+            <label for="mRobVer">Version</label>
+            <input class="field" id="mRobVer" value="1.0" placeholder="1.0" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mRobName">Display Name *</label>
+            <input class="field" id="mRobName" required placeholder="Cynobot — Galle Centre" />
+          </div>
+          <div class="form-field">
+            <label for="mRobOrg">Organization / Client</label>
+            <input class="field" id="mRobOrg" value="IIT" placeholder="IIT" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="mRobClone">Clone initial Knowledge Base &amp; Settings from</label>
+          <select class="field" id="mRobClone"><option value="">Start empty</option></select>
+        </div>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="btn" id="btnCancelRobot">Cancel</button>
+          <button type="submit" class="btn primary">Create Robot &amp; Generate Token</button>
+        </div>
+      </form>
+      <div class="form-stack hidden" id="robotTokenBox">
+        <div class="row-sub" style="color:var(--warn);font-weight:600">Copy these lines into the new robot laptop's <code>.env</code> file now (the secret sync token is shown only once):</div>
+        <div class="pre-box" id="robotEnvSnippet"></div>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="btn primary" id="btnCopyEnv">Copy .env Block</button>
+          <button type="button" class="btn" id="btnDoneRobot">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= Modal: Grant / Edit User Access ================= -->
+  <div class="modal-backdrop hidden" id="userModal">
+    <div class="modal">
+      <h3 id="userModalTitle">Grant User Access</h3>
+      <form class="form-stack" id="userForm">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="mUsrEmail">Email Address *</label>
+            <input class="field" type="email" id="mUsrEmail" required placeholder="staff@iit.ac.lk" />
+          </div>
+          <div class="form-field">
+            <label for="mUsrName">Name / Label</label>
+            <input class="field" id="mUsrName" placeholder="IIT Front Desk" />
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="mUsrRole">Access Level (Role) *</label>
+          <select class="field" id="mUsrRole">
+            <option value="operator">Operator — Live controls, Kiosk unlock &amp; Telemetry only (no edits/deletes)</option>
+            <option value="editor">Editor — Add/edit KB, Persona &amp; Games + Controls (cannot delete or touch keys)</option>
+            <option value="client_admin">Client Admin — Full KB, Deletes &amp; Backup Keys for assigned robot(s) only</option>
+            <option value="master">Master — Full Cynocor super-admin across all robots &amp; users</option>
+          </select>
+        </div>
+        <div class="form-field" id="mUsrRobotsWrap">
+          <label>Allowed Robots (Scope)</label>
+          <div id="mUsrRobotsChecks" style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0"></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600">
+            <span class="switch"><input type="checkbox" id="mUsrActive" checked /><span></span></span>
+            Account Active
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn" id="btnCancelUser">Cancel</button>
+            <button type="submit" class="btn primary">Save Access</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

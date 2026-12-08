@@ -5,5 +5,10 @@ fastapi
 uvicorn[standard]
 python-dotenv
 pywebview
+# Native wrapped windows (zero-browser Chest & Face displays on Windows, macOS & Linux;
+# qtpy also powers Cyno Control's pywebview Qt backend on Linux)
+PyQt6
+PyQt6-WebEngine
+qtpy; sys_platform == "linux"
 psutil
 segno

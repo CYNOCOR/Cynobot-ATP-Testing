@@ -28,6 +28,9 @@ jobs:
           - os: macos-latest
             platform: macOS
             artifact: CynoControl-macOS.zip
+          - os: ubuntu-latest
+            platform: Linux
+            artifact: CynoControl-Linux-x86_64.tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +57,14 @@ jobs:
           .venv/bin/pyinstaller --clean --noconfirm packaging/cyno.spec
           ditto -c -k --sequesterRsrc --keepParent "dist/Cyno Control.app" "dist/CynoControl-macOS.zip"
 
+      - name: Build standalone app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libxcb-cursor0 libxkbcommon-x11-0 libnss3
+          .venv/bin/pyinstaller --clean --noconfirm packaging/cyno.spec
+          tar -czf "dist/CynoControl-Linux-x86_64.tar.gz" -C dist "Cyno Control"
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -79,3 +90,4 @@ jobs:
           files: |
             release-files/CynoControl-Windows.zip
             release-files/CynoControl-macOS.zip
+            release-files/CynoControl-Linux-x86_64.tar.gz

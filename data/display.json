@@ -11,5 +11,9 @@
     "calm": false,
     "sleep_after": 60,
     "eyes": "rings"
+  },
+  "display_screens": {
+    "chest": "auto",
+    "face": "auto"
   }
 }

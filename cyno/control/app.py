@@ -29,7 +29,12 @@ from cyno.control import envfile
 ROOT = envfile.ROOT
 UI = Path(__file__).resolve().parent / "ui.html"
 PREFS = ROOT / ".cyno-control.json"
-IS_WIN = platform.system() == "Windows"
+SYS = platform.system()
+IS_WIN = SYS == "Windows"
+IS_MAC = SYS == "Darwin"
+IS_LINUX = SYS == "Linux"
+SETUP_SCRIPT = "setup-windows.bat" if IS_WIN else ("setup-mac.sh" if IS_MAC else "setup-linux.sh")
+UPDATE_SCRIPT = "update-windows.bat" if IS_WIN else ("update-mac.sh" if IS_MAC else "update-linux.sh")
 
 # All 30 Google Gemini Live HD native audio prebuilt voices (value, human label).
 GEMINI_VOICES = [
@@ -81,7 +86,7 @@ SETTINGS = {
 def _child_env() -> dict:
     env = dict(os.environ)
     # Cyno's settings come from .env (the server loads it); don't let stale shell values override it.
-    for key in [*SETTINGS, "GOOGLE_API_KEY", "GOOGLE_API_KEYS"]:
+    for key in [*SETTINGS, "GOOGLE_API_KEY", "GOOGLE_API_KEYS", "SUPABASE_URL", "SUPABASE_KEY", "CYNO_ROBOT_ID", "CYNO_ROBOT_TOKEN", "CYNO_SYNC_INTERVAL_SECS"]:
         env.pop(key, None)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"  # loguru prints non-ASCII; Windows consoles default to cp1252
@@ -96,7 +101,7 @@ def _child_env() -> dict:
 def _explain_failure(code: int, tail: list[str]) -> dict:
     """Turn the end of the server's output into one plain sentence for the Overview page."""
     text = "\n".join(tail)
-    fix = "update-windows.bat" if IS_WIN else "update-mac.sh"
+    fix = UPDATE_SCRIPT
     m = re.search(r"No module named '([\w\.]+)'", text)
     if m:
         detail = f"A Python package is missing ({m.group(1).split('.')[0]}). Run {fix}, then press Start Cyno."
@@ -185,13 +190,16 @@ class Api:
             return {"error": f"{type(e).__name__}: {e}"}
 
     def _status(self):
-        from cyno import keys as keys_mod, wake as wake_mod
+        from cyno import keys as keys_mod, sync as sync_mod, wake as wake_mod
 
         summary = self._get(f"{self._base()}/api/control-summary")
         state = summary.get("state") if summary else None
         stats = summary.get("stats") if summary else None
         wake_info = summary.get("wake") if summary else None
         keys_info = summary.get("keys") if summary else None
+        sync_info = summary.get("sync") if summary else None
+        if sync_info is None:
+            sync_info = sync_mod.get_status()
         if wake_info is None:
             wake_info = {
                 "settings": wake_mod.load_settings(),
@@ -218,6 +226,7 @@ class Api:
             "gemini": {"reachable": self._gemini_ok, "key_set": bool(keys_info["total"])},
             "keys": keys_info,
             "wake": wake_info,
+            "sync": sync_info,
             "system": {
                 "cpu": psutil.cpu_percent(None),
                 "mem_used_gb": round(mem.used / 1e9, 1),
@@ -258,7 +267,7 @@ class Api:
                 **kwargs,
             )
         except OSError as e:  # e.g. the Python in .venv is missing or damaged
-            self._failure = {"title": "Cyno couldn't start", "detail": f"{e}. Run {'setup-windows.bat' if IS_WIN else 'setup-mac.sh'} again.", "code": None}
+            self._failure = {"title": "Cyno couldn't start", "detail": f"{e}. Run {SETUP_SCRIPT} again.", "code": None}
             return {"ok": False, "error": self._failure["detail"]}
         self._started_at = time.time()
         self._log("--- starting Cyno server ---")
@@ -353,14 +362,16 @@ class Api:
         }
 
     def save_games(self, changes: dict):
-        from cyno import games
+        from cyno import games, sync
 
         settings = games.save_settings(changes)
+        sync.mark_local_dirty(config_section="games")
         self._notify("/api/games/reload")
+        self._notify("/api/sync/poke")
         return {"ok": True, "settings": settings}
 
     def add_puzzle_pictures(self):
-        from cyno import games
+        from cyno import games, sync
 
         picked = webview.windows[0].create_file_dialog(
             webview.OPEN_DIALOG, allow_multiple=True, file_types=("Pictures (*.png;*.jpg;*.jpeg;*.webp)",)
@@ -369,10 +380,12 @@ class Api:
             return {"ok": True, "pictures": games.puzzle_files()}
         try:
             for path in picked:
-                games.add_puzzle_image(Path(path))
+                added_name = games.add_puzzle_image(Path(path))
+                sync.mark_local_dirty(media_item={"kind": "puzzle", "name": added_name})
         except Exception as e:
             return {"ok": False, "error": str(e)}
         self._notify("/api/games/reload")
+        self._notify("/api/sync/poke")
         return {"ok": True, "pictures": games.puzzle_files()}
 
     def remove_puzzle_picture(self, name: str):
@@ -462,15 +475,27 @@ class Api:
         display.save_life({**display.load_life(), **life})
         return {"ok": True, "live": False}
 
-    # ---------- locked chest screen ----------
+    # ---------- native wrapped displays + locked chest screen ----------
 
-    def kiosk_status(self):
-        from cyno import kiosk
+    def kiosk_status(self, probe: bool = False):
+        from cyno import display, kiosk
 
-        live = self._get(f"{self._base()}/api/kiosk")
+        url = f"{self._base()}/api/displays{'?probe=1' if probe else ''}"
+        live = self._get(url, timeout=16.0 if probe else 1.5)
         if live and "open" in live:
             return {"running": True, **live}
-        return {"running": False, "has_pin": kiosk.has_pin(), "open": False, "browser": bool(kiosk.find_browser())}
+        native_ok = kiosk.native_available()
+        return {
+            "running": False,
+            "has_pin": kiosk.has_pin(),
+            "open": False,
+            "browser": bool(native_ok or kiosk.find_browser()),
+            "native": native_ok,
+            "engine": "native" if native_ok else ("browser" if kiosk.find_browser() else "none"),
+            "screens": [],
+            "saved_screens": display.load_screens(),
+            "windows": {"chest": {"open": False, "kiosk": False}, "face": {"open": False, "kiosk": False}},
+        }
 
     def set_kiosk_pin(self, pin: str):
         from cyno import kiosk
@@ -485,7 +510,7 @@ class Api:
         from cyno import kiosk
 
         try:
-            r = httpx.post(f"{self._base()}/api/kiosk/{action}", json={"token": kiosk.read_token()}, timeout=6)
+            r = httpx.post(f"{self._base()}/api/kiosk/{action}", json={"token": kiosk.read_token()}, timeout=18)
         except Exception:
             return {"ok": False, "error": "Start Cyno first."}
         if r.status_code != 200:
@@ -498,9 +523,49 @@ class Api:
     def close_kiosk(self):
         return self._kiosk("close")
 
-    def open_display(self, page: str):
-        webbrowser.open(f"{self._base()}/{'face' if page == 'face' else 'chest'}/")
-        return {"ok": True}
+    def open_display(self, page: str, fullscreen: bool = False):
+        from cyno import kiosk
+
+        which = "face" if page == "face" else "chest"
+        try:
+            r = httpx.post(
+                f"{self._base()}/api/displays/open",
+                json={"token": kiosk.read_token(), "page": which, "fullscreen": bool(fullscreen)},
+                timeout=18,
+            )
+            if r.status_code == 200:
+                return {"ok": True, **r.json()}
+            if r.status_code == 403 and self._get(f"{self._base()}/api/state"):
+                # Server started externally in another terminal: fall back to local open.
+                webbrowser.open(f"{self._base()}/{which}/")
+                return {"ok": True}
+            return {"ok": False, "error": r.text or "Could not open display."}
+        except Exception:
+            return {"ok": False, "error": "Start Cyno first."}
+
+    def close_display(self, page: str):
+        from cyno import kiosk
+
+        which = "face" if page == "face" else "chest"
+        try:
+            r = httpx.post(
+                f"{self._base()}/api/displays/close",
+                json={"token": kiosk.read_token(), "page": which},
+                timeout=4,
+            )
+            if r.status_code != 200:
+                return {"ok": False, "error": r.text or "Could not close display."}
+            return {"ok": True, **r.json()}
+        except Exception:
+            return {"ok": False, "error": "Start Cyno first."}
+
+    def set_display_screens(self, choice: dict):
+        from cyno import display
+
+        r = self._notify("/api/displays/screens", choice)
+        if r is not None and r.status_code == 200:
+            return {"ok": True, "live": True, **r.json()}
+        return {"ok": True, "live": False, "saved_screens": display.save_screens(choice)}
 
     def open_url(self, url: str):
         if url.startswith("https://"):
@@ -526,7 +591,7 @@ class Api:
 
     def add_picture(self):
         """Pick an image file and copy it into data/media so facts can show it on the chest."""
-        from cyno import knowledge
+        from cyno import knowledge, sync
 
         windows = webview.windows
         if not windows:
@@ -540,20 +605,27 @@ class Api:
         knowledge.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
         name = "".join(c if c.isalnum() or c in "-_." else "-" for c in src.name)
         shutil.copyfile(src, knowledge.MEDIA_DIR / name)
+        sync.mark_local_dirty(media_item={"kind": "card", "name": name})
+        self._notify("/api/sync/poke")
         return {"ok": True, "name": name, "media": knowledge.media_files()}
 
     def save_fact(self, entry: dict):
-        from cyno import knowledge
+        from cyno import knowledge, sync
 
         try:
-            return {"ok": True, "entry": knowledge.upsert(entry)}
+            saved = knowledge.upsert(entry)
+            sync.mark_local_dirty(kb=True)
+            self._notify("/api/sync/poke")
+            return {"ok": True, "entry": saved}
         except ValueError as e:
             return {"ok": False, "error": str(e)}
 
     def delete_fact(self, entry_id: str):
-        from cyno import knowledge
+        from cyno import knowledge, sync
 
         knowledge.delete(entry_id)
+        sync.mark_local_dirty(kb=True)
+        self._notify("/api/sync/poke")
         return {"ok": True}
 
     def suggest_keywords(self, title: str):
@@ -588,9 +660,11 @@ class Api:
 
     def save_assistant(self, greeting: str, instructions: str, strict: bool = True, on_topic: bool = False,
                        social: bool | None = None):
-        from cyno import assistant
+        from cyno import assistant, sync
 
         assistant.save(greeting, instructions, strict, on_topic, social)
+        sync.mark_local_dirty(config_section="assistant")
+        self._notify("/api/sync/poke")
         try:  # record the new greeting now, so the next visitor already hears it
             httpx.post(f"{self._base()}/api/greeting/prepare", timeout=1.0)
         except Exception:
@@ -627,15 +701,18 @@ class Api:
         }
 
     def save_wake(self, changes: dict):
-        from cyno import wake as wake_mod
+        from cyno import sync, wake as wake_mod
 
         try:
             r = httpx.post(f"{self._base()}/api/wake", json=changes, timeout=2.0)
             if r.status_code == 200:
+                sync.mark_local_dirty(config_section="wake")
+                self._notify("/api/sync/poke")
                 return {"ok": True, **r.json()}
         except Exception:
             pass
         cfg = wake_mod.save_settings(changes)
+        sync.mark_local_dirty(config_section="wake")
         return {"ok": True, "settings": cfg}
 
     # ---------- logs ----------
@@ -757,6 +834,44 @@ class Api:
                 pass
         return {"ok": True, "restart_needed": self._owned_running() or bool(self._get(f"{self._base()}/api/state"))}
 
+    # ---------- cloud sync (Supabase) ----------
+
+    def get_cloud_sync(self):
+        from cyno import sync as sync_mod
+
+        env = envfile.read()
+        live = self._get(f"{self._base()}/api/sync")
+        st = live if live is not None else sync_mod.get_status()
+        return {
+            **st,
+            "supabase_key": env.get("SUPABASE_KEY", ""),
+        }
+
+    def save_cloud_sync(self, url: str, key: str, robot_id: str, token: str | None = None, interval_secs: int = 45):
+        updates = {
+            "SUPABASE_URL": (url or "").strip().rstrip("/"),
+            "SUPABASE_KEY": (key or "").strip(),
+            "CYNO_ROBOT_ID": (robot_id or "iit-main").strip().lower(),
+            "CYNO_SYNC_INTERVAL_SECS": str(max(10, min(600, int(interval_secs or 45)))),
+        }
+        if token is not None and token.strip():
+            updates["CYNO_ROBOT_TOKEN"] = token.strip()
+        envfile.write(updates)
+        self._notify("/api/sync/poke")
+        return {"ok": True, **self.get_cloud_sync()}
+
+    def sync_cloud_now(self):
+        import asyncio
+        from cyno import sync as sync_mod
+
+        try:
+            r = httpx.post(f"{self._base()}/api/sync/now", timeout=25.0)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        return asyncio.run(sync_mod.trigger_sync())
+
     # ---------- lifecycle ----------
 
     def shutdown(self):
@@ -778,17 +893,27 @@ def _brand_process():
 
             # Own taskbar group, so Windows uses our window icon rather than pythonw's.
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Cynocor.CynoControl")
-        elif platform.system() == "Darwin":
+        elif IS_MAC:
             from Foundation import NSBundle
 
             info = NSBundle.mainBundle().localizedInfoDictionary() or NSBundle.mainBundle().infoDictionary()
             info["CFBundleName"] = "Cyno Control"  # menu bar app name
+        elif IS_LINUX:
+            import ctypes
+
+            libc = ctypes.CDLL("libc.so.6")
+            libc.prctl(15, b"cyno-control", 0, 0, 0)  # PR_SET_NAME = 15
     except Exception:
         pass  # cosmetic only
 
 
 def main():
+    from cyno import window as cyno_window
+
     _brand_process()
+    if IS_LINUX:
+        cyno_window.configure_qt_env(role="control")
+    webview.settings["ALLOW_FILE_URLS"] = True
     api = Api()
     window = webview.create_window(
         "Cyno Control · Cynocor",
@@ -801,9 +926,10 @@ def main():
         text_select=True,
     )
     window.events.closed += api.shutdown
-    # Dock icon on macOS, window and taskbar icon on Windows (WinForms needs .ico).
+    # Dock icon on macOS, window and taskbar icon on Windows/Linux (WinForms needs .ico, Qt/GTK use .png).
     icon = ASSETS / ("cyno-control-icon.ico" if IS_WIN else "cyno-control-icon.png")
-    webview.start(debug=os.getenv("CYNO_UI_DEBUG") == "1", icon=str(icon))
+    gui = os.getenv("PYWEBVIEW_GUI") or ("qt" if (IS_LINUX and cyno_window.is_available()) else None)
+    webview.start(gui=gui, debug=os.getenv("CYNO_UI_DEBUG") == "1", icon=str(icon))
 
 
 if __name__ == "__main__":

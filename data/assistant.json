@@ -2,5 +2,6 @@
   "greeting": "A visitor just walked up. Welcome them to IIT , this is \"cynobot\" ,im here to help you in one short sentence and ask how you can help.",
   "instructions": "",
   "strict": false,
-  "on_topic": false
+  "on_topic": false,
+  "social": true
 }

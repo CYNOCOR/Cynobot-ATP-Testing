@@ -5,8 +5,10 @@
     "memory": true,
     "puzzle": true,
     "degree": true,
+    "runner": true,
     "wordchain": true
   },
+  "sound": true,
   "time_limit_secs": 120,
   "idle_secs": 30
 }
