@@ -529,6 +529,37 @@ async def prepare_greeting():
     return {"ok": True}
 
 
+@app.get("/api/memory/learned")
+async def list_learned_memory():
+    """List Q&As automatically learned from Gemini fallback for review/approval."""
+    from cyno.memory import memory
+
+    return {"entries": memory.list_learned(), "stats": memory.stats()}
+
+
+@app.post("/api/memory/approve/{entry_id}")
+async def approve_learned_memory(entry_id: int):
+    """Promote an auto-learned Q&A into curated data/knowledge.json."""
+    from cyno.memory import memory
+
+    try:
+        stored = memory.approve_to_kb(entry_id)
+        if sync._worker is not None:
+            sync._worker.poke()
+        return {"ok": True, "entry": stored}
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.delete("/api/memory/learned/{entry_id}")
+async def delete_learned_memory(entry_id: int):
+    """Delete an auto-learned Q&A entry."""
+    from cyno.memory import memory
+
+    memory.delete_learned(entry_id)
+    return {"ok": True}
+
+
 @app.get("/api/qr")
 async def qr(data: str):
     """QR code (SVG) for a fact's link, made locally so it also works offline."""

@@ -889,8 +889,23 @@ async def _watch_idle(observer: DisplayObserver, runner: WorkerRunner, bus: Stat
 
 async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     global _active_worker, _active_llm
+    pipeline_mode = os.getenv("VOICE_PIPELINE_MODE", "gemini_live").strip().lower()
+    if pipeline_mode == "hybrid":
+        from cyno.hybrid_pipeline import run_hybrid_voice_session
+
+        await run_hybrid_voice_session(connection, bus)
+        return
+
     picked = keys.pick_key()
     if picked is None:
+        from cyno.tts_local import local_tts
+
+        if local_tts.is_model_available():
+            from cyno.hybrid_pipeline import run_hybrid_voice_session
+
+            logger.info("No Gemini key available; falling back to local hybrid voice pipeline")
+            await run_hybrid_voice_session(connection, bus)
+            return
         reason = "quota_exhausted" if keys.has_any_key() else "no_key"
         logger.warning(f"Cannot start voice session ({reason})")
         wake.clear_handoff()
@@ -899,6 +914,14 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         return
 
     if not await is_online():
+        from cyno.tts_local import local_tts
+
+        if local_tts.is_model_available():
+            from cyno.hybrid_pipeline import run_hybrid_voice_session
+
+            logger.info("Offline; falling back to local hybrid voice pipeline")
+            await run_hybrid_voice_session(connection, bus)
+            return
         logger.warning("Cannot start voice session (no_internet)")
         wake.clear_handoff()
         await bus.update(voice_status="OFFLINE", voice_mode=None, session_end="no_internet")

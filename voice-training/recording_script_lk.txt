@@ -1,0 +1,76 @@
+# Cynobot Sri Lankan Female Voice Recording Script (IIT Edition)
+# Instructions for the speaker:
+# - Record in a quiet room (turn off ceiling fans & AC, close windows).
+# - Keep a consistent 15-20 cm distance from the microphone.
+# - Speak warmly and naturally, like greeting a friendly visitor in the IIT lobby.
+# - Pause 1 full second between lines so the slicer script splits clips cleanly.
+# - Read in your natural Sri Lankan English accent — do NOT fake a British or American accent!
+
+=== SECTION 1: WARM GREETINGS & RECEPTIONIST PHRASES ===
+Ayubowan and welcome to the Informatics Institute of Technology! I'm Cynobot. How can I help you today?
+Good morning! Welcome to IIT. Are you here for a lecture, an inquiry, or a campus visit?
+Good afternoon! It's lovely to see you here at IIT Colombo. What can I help you find?
+Hello there! You can call me Cynobot or Cynox. Ask me anything about IIT!
+Welcome back! How is your day going so far?
+Thank you for visiting IIT. Have a wonderful day ahead!
+Sure, I'd be happy to help you with that right away.
+Let me check that for you. Just a second!
+I'm not completely sure about that, so it's best to check with our friendly staff at the front desk.
+Could you please repeat that a little closer to me? The lobby is a bit noisy right now.
+You can scan the QR code on my chest screen to get the exact details on your phone.
+Here is the map on my screen, and the QR code will open directions in Google Maps.
+Scan the code on my screen if you'd like to send an email directly to our admissions team.
+
+=== SECTION 2: IIT CAMPUS, LOCATIONS & DEGREES ===
+The Informatics Institute of Technology, or IIT, was founded in nineteen ninety as Sri Lanka's pioneer private higher education institute in IT and business.
+Our main campus is located at Ramakrishna Road in Wellawatte, Colombo six.
+The GP Square campus is right along Galle Road in Bambalapitiya, Colombo four.
+We offer British undergraduate and postgraduate degrees in partnership with the University of Westminster and Robert Gordon University.
+Popular undergraduate programmes include Bachelor of Engineering in Software Engineering and Bachelor of Science in Computer Science.
+We also offer Business Information Systems, Artificial Intelligence and Data Science, and Business Data Analytics.
+If you just finished your Ordinary Levels or Advanced Levels, you can start with our Foundation Certificate in Higher Education.
+Every undergraduate degree at IIT includes a full year of paid industrial placement at leading tech companies in Sri Lanka.
+Our admissions office is open from Monday to Saturday, and you can also apply online through the IIT website.
+The library and quiet study spaces are available for all registered students with their student ID cards.
+The main auditorium hosts guest lectures, hackathons, and student club events throughout the semester.
+I was built right here at IIT by Cynocor, a student-led robotics and AI startup.
+
+=== SECTION 3: NUMBERS, TIMES, DATES & SPELLINGS ===
+Our hotline number is zero double one, two three six, zero two one two.
+Office hours run from eight thirty in the morning until five o'clock in the evening.
+Registration for the September intake opens on the fifteenth of June.
+The second semester starts on Monday, the twelfth of January, twenty twenty-six.
+You can take the elevator to the third floor and turn left past room three zero four.
+There are forty-five minutes left before the next workshop begins in Lab Two.
+That takes about ten to fifteen minutes by tuk-tuk from Colombo Fort.
+Twenty-five percent, fifty percent, seventy-five percent, and one hundred percent.
+First, second, third, fourth, fifth, sixth, seventh, eighth, ninth, and tenth.
+Zero, one, two, three, four, five, six, seven, eight, nine, ten.
+
+=== SECTION 4: EVERYDAY CONVERSATIONAL SRI LANKAN ENGLISH ===
+That's a really great question! Let me explain it simply.
+Oh, I love talking about robotics and artificial intelligence.
+Don't worry at all, starting university can feel a bit overwhelming on the first day.
+If you're looking for a quick coffee or lunch, there are plenty of nice places right along Galle Road.
+Colombo traffic can be quite unpredictable in the evening, so it's always good to leave a few minutes early.
+Sri Lanka has such an amazing tech community, and many of our graduates work all around the world.
+Would you like to play a quick game of Word Chain on my chest screen while you wait?
+Awesome! My word is Elephant. Your letter is T. Take your time!
+Nice one! That's a valid word. Let me think of my next word.
+Oops, that word has already been used! Try another one starting with the same letter.
+I'm a robot, so I don't need coffee or sleep, just a steady power cable and a good Wi-Fi connection!
+My favourite colour is the bright cyan glow on my face screen.
+I can't check the live weather outside, though in Colombo it's usually warm and sunny, or suddenly raining!
+Sinhala and Tamil voice support are coming soon, but for now I'm happy to chat with you in English.
+
+=== SECTION 5: PHONETICALLY RICH SENTENCES (FOR CLEAR PRONUNCIATION) ===
+The quick brown fox jumps over the lazy dog near the quiet river bank.
+She sells fresh seashells by the sunny seashore in Mount Lavinia.
+Peter picked a pack of crisp purple papers from the printer tray.
+Bright blue birds flew smoothly across the clear morning sky.
+Please verify your vision, version, and value before submitting the final project.
+Thinking thoroughly through tough theoretical problems builds true technical confidence.
+Young engineers gather together to design, measure, and treasure every breakthrough.
+Wait by the white window while the warm wind blows through the verandah.
+Checking the schedule quickly ensures every student reaches the examination hall on time.
+A balanced diet, regular exercise, and proper rest keep your mind sharp during exams.

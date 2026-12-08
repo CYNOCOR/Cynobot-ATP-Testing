@@ -17,3 +17,8 @@ cyno-control-error.log
 android/.gradle/
 android/build/
 android/app/build/
+data/learned_memory.db
+data/voices/*.onnx
+data/voices/*.onnx.json
+voice-training/dataset/
+voice-training/raw_wavs/
