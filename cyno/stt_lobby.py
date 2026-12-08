@@ -63,6 +63,10 @@ class LobbyTranscriber:
         self._model = None
         self._lock = threading.Lock()
 
+    def unload(self):
+        with self._lock:
+            self._model = None
+
     def _ensure_loaded(self):
         if self._model is not None:
             return

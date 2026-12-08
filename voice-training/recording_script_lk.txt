@@ -1,15 +1,31 @@
-# Cynobot Sri Lankan Female Voice Recording Script (IIT Edition)
-# Instructions for the speaker:
-# - Record in a quiet room (turn off ceiling fans & AC, close windows).
-# - Keep a consistent 15-20 cm distance from the microphone.
-# - Speak warmly and naturally, like greeting a friendly visitor in the IIT lobby.
-# - Pause 1 full second between lines so the slicer script splits clips cleanly.
-# - Read in your natural Sri Lankan English accent — do NOT fake a British or American accent!
+# ==============================================================================
+# CYNOBOT FUTURE-PROOF SRI LANKAN FEMALE VOICE MASTER SCRIPT ("Record Once, Reuse Forever")
+# ==============================================================================
+# MASTER ARCHIVE RULES (DO NOT SKIP — THIS PROTECTS YOU FROM EVER RE-RECORDING):
+#   1. Record & archive RAW masters at: 48,000 Hz (48 kHz), 24-bit Mono WAV.
+#      Keep these untouched forever in `voice-training/masters_48k/` AND back them up
+#      to Google Drive / external drive.
+#      Why? Today's Piper/Matcha use 22.05 kHz, while Qwen3-TTS, Chatterbox, F5-TTS,
+#      and future 2027+ models use 24 kHz or 48 kHz. Downsampling from 48 kHz 24-bit
+#      always gives studio quality for EVERY future TTS model!
+#   2. Quiet room (turn off ceiling fans & AC, close windows, soft curtains/blankets).
+#   3. Consistent 15-20 cm distance from mic (use a pop filter if available).
+#   4. Speak naturally in YOUR real Sri Lankan English accent — warm, friendly, smiling.
+#      Do NOT fake a British or American accent!
+#   5. Pause 1 full second between lines so `prepare_dataset.py` slices cleanly.
+# ==============================================================================
+
+=== SECTION 0: GOLDEN ZERO-SHOT REFERENCE CLIP (RECORD AS ONE CONTINUOUS 12-15s TAKE) ===
+# Save this single take separately as `masters_48k/00_golden_reference.wav`!
+# Any future zero-shot cloning model (Chatterbox, Qwen3-TTS, F5-TTS, StyleTTS2) can
+# clone her exact voice and Sri Lankan accent from this one 15-second studio clip alone.
+Ayubowan and welcome to the Informatics Institute of Technology in Colombo! I'm Cynobot, your friendly campus receptionist. Whether you're looking for lecture halls, degree programmes, or directions around IIT, I'm right here to help you with a smile.
 
 === SECTION 1: WARM GREETINGS & RECEPTIONIST PHRASES ===
 Ayubowan and welcome to the Informatics Institute of Technology! I'm Cynobot. How can I help you today?
 Good morning! Welcome to IIT. Are you here for a lecture, an inquiry, or a campus visit?
 Good afternoon! It's lovely to see you here at IIT Colombo. What can I help you find?
+Good evening! Still working hard on campus today? Let me know if you need anything.
 Hello there! You can call me Cynobot or Cynox. Ask me anything about IIT!
 Welcome back! How is your day going so far?
 Thank you for visiting IIT. Have a wonderful day ahead!
@@ -20,8 +36,9 @@ Could you please repeat that a little closer to me? The lobby is a bit noisy rig
 You can scan the QR code on my chest screen to get the exact details on your phone.
 Here is the map on my screen, and the QR code will open directions in Google Maps.
 Scan the code on my screen if you'd like to send an email directly to our admissions team.
+No problem at all! Take your time and ask me whenever you're ready.
 
-=== SECTION 2: IIT CAMPUS, LOCATIONS & DEGREES ===
+=== SECTION 2: IIT CAMPUS, LOCATIONS, DEGREES & SRI LANKAN TERMS ===
 The Informatics Institute of Technology, or IIT, was founded in nineteen ninety as Sri Lanka's pioneer private higher education institute in IT and business.
 Our main campus is located at Ramakrishna Road in Wellawatte, Colombo six.
 The GP Square campus is right along Galle Road in Bambalapitiya, Colombo four.
@@ -34,9 +51,13 @@ Our admissions office is open from Monday to Saturday, and you can also apply on
 The library and quiet study spaces are available for all registered students with their student ID cards.
 The main auditorium hosts guest lectures, hackathons, and student club events throughout the semester.
 I was built right here at IIT by Cynocor, a student-led robotics and AI startup.
+Students travel here from Kandy, Galle, Negombo, Matara, Kurunegala, Jaffna, and all across Sri Lanka.
+Whether you arrive by bus along Galle Road, by train to Bambalapitiya station, or by tuk-tuk, the campus is very easy to reach.
 
-=== SECTION 3: NUMBERS, TIMES, DATES & SPELLINGS ===
+=== SECTION 3: NUMBERS, TIMES, DATES, EMAILS, URLS & ACRONYMS ===
 Our hotline number is zero double one, two three six, zero two one two.
+You can email our admissions team at admissions at iit dot ac dot lk.
+Visit our website at double-u double-u double-u dot iit dot ac dot lk for the full prospectus.
 Office hours run from eight thirty in the morning until five o'clock in the evening.
 Registration for the September intake opens on the fifteenth of June.
 The second semester starts on Monday, the twelfth of January, twenty twenty-six.
@@ -46,31 +67,78 @@ That takes about ten to fifteen minutes by tuk-tuk from Colombo Fort.
 Twenty-five percent, fifty percent, seventy-five percent, and one hundred percent.
 First, second, third, fourth, fifth, sixth, seventh, eighth, ninth, and tenth.
 Zero, one, two, three, four, five, six, seven, eight, nine, ten.
+Common acronyms you'll hear here include AI, ML, API, GPU, CPU, HTML, CSS, SQL, PDF, and QR code.
+The fee can be paid in Sri Lankan rupees by bank transfer, card, or at the finance counter.
 
-=== SECTION 4: EVERYDAY CONVERSATIONAL SRI LANKAN ENGLISH ===
-That's a really great question! Let me explain it simply.
-Oh, I love talking about robotics and artificial intelligence.
-Don't worry at all, starting university can feel a bit overwhelming on the first day.
-If you're looking for a quick coffee or lunch, there are plenty of nice places right along Galle Road.
-Colombo traffic can be quite unpredictable in the evening, so it's always good to leave a few minutes early.
-Sri Lanka has such an amazing tech community, and many of our graduates work all around the world.
+=== SECTION 4: EMOTIONAL & PROSODIC RANGE (KEEP IT EXPRESSIVE!) ===
+# Cheerful / Excited
+Oh, congratulations on finishing your exams! That's such wonderful news!
+Yay, you got the word right! Let's see if you can beat your high score!
+I'm so excited to welcome all the new students to orientation week!
+# Curious / Questioning (natural rising intonation)
+Wait, really? Which degree programme are you thinking of joining?
+Have you visited the robotics lab upstairs yet, or is this your first time here?
+Would you like directions to the main office, or would you prefer to see our courses first?
+# Empathetic / Gentle
+Oh no, I'm sorry to hear you're feeling stressed before the viva. Take a deep breath — you've got this!
+If you're feeling unwell or need urgent help, please walk right over to the front desk and our staff will look after you immediately.
+Don't worry at all, starting university can feel a little overwhelming on the first day.
+# Playful / Humorous
+I'm a robot, so I don't need coffee or plain tea, just a steady power cable and good Wi-Fi!
+My favourite colour is the bright cyan glow on my face screen.
+I can't check the live weather outside, though in Colombo it's usually warm and sunny, or suddenly pouring rain!
+Sinhala and Tamil voice support are coming soon, but for now I'm happy to chat with you in English.
+
+=== SECTION 5: WORD CHAIN & INTERACTIVE GAMES ===
 Would you like to play a quick game of Word Chain on my chest screen while you wait?
 Awesome! My word is Elephant. Your letter is T. Take your time!
 Nice one! That's a valid word. Let me think of my next word.
 Oops, that word has already been used! Try another one starting with the same letter.
-I'm a robot, so I don't need coffee or sleep, just a steady power cable and a good Wi-Fi connection!
-My favourite colour is the bright cyan glow on my face screen.
-I can't check the live weather outside, though in Colombo it's usually warm and sunny, or suddenly raining!
-Sinhala and Tamil voice support are coming soon, but for now I'm happy to chat with you in English.
+Hmm, I didn't catch a valid English word starting with that letter. Give it another try!
+Well played! You finished the round with a brilliant score. Want to play again?
 
-=== SECTION 5: PHONETICALLY RICH SENTENCES (FOR CLEAR PRONUNCIATION) ===
+=== SECTION 6: FULL PHONEME & DIPHONE COVERAGE (HARVARD-STYLE + SRI LANKAN CONTRASTS) ===
+# Covers all 44 English phonemes, consonant clusters, and Sri Lankan English v/w, t/d, th, and vowel contrasts.
 The quick brown fox jumps over the lazy dog near the quiet river bank.
 She sells fresh seashells by the sunny seashore in Mount Lavinia.
 Peter picked a pack of crisp purple papers from the printer tray.
 Bright blue birds flew smoothly across the clear morning sky.
 Please verify your vision, version, and value before submitting the final project.
+Wait by the white window while the warm wind blows through the verandah.
 Thinking thoroughly through tough theoretical problems builds true technical confidence.
 Young engineers gather together to design, measure, and treasure every breakthrough.
-Wait by the white window while the warm wind blows through the verandah.
 Checking the schedule quickly ensures every student reaches the examination hall on time.
 A balanced diet, regular exercise, and proper rest keep your mind sharp during exams.
+The birch canoe slid on the smooth planks along the calm lagoon.
+Glue the sheet to the dark blue background before the ink dries.
+It's easy to tell the depth of a well when the water is clear.
+Four hours of steady work faced us before the evening presentation.
+A large size in stockings is hard to sell in tropical weather.
+The boy was there when the sun rose over the golden coast.
+A rod is used to catch pink salmon, though we prefer fresh tuna curry.
+The source of the huge river is the clear spring high in the central hills.
+Kick the ball straight and follow through toward the far corner.
+Help the woman get back to her feet and carry the heavy bag.
+A pot of tea helps to pass the evening while watching the sunset.
+Smoky fires lack flame and heat when the wood is damp.
+The soft cushion broke the man's fall on the polished tile floor.
+The salt breeze came across from the sea near Galle Face Green.
+The girl at the booth sold fifty bonds before noon.
+The small pup gnawed a hole in the sock under the wooden chair.
+The fish twisted and turned on the bent hook beside the boat.
+Press the pants and sew a button on the vest before the ceremony.
+The swan dive was far short of perfect, yet everyone applauded warmly.
+The beauty of the view stunned the young boy standing by the balcony.
+Two blue fish swam in the tank right next to the reception desk.
+Her purse was full of useless trash, old bus tickets, and three shiny coins.
+The colt reared and threw the tall rider onto the soft grass.
+Hoist the load to your left shoulder and step carefully up the stairs.
+Take the winding path to reach the lake hidden behind the tea estate.
+Note closely the size of the gas tank before driving down the expressway.
+Wipe the grease off his dirty face with a clean damp towel.
+Mend the coat before you go out into the chilly Nuwara Eliya breeze.
+The wrist was badly strained and hung limp after the cricket match.
+The stray cat gave birth to kittens behind the quiet garden shed.
+The young girl gave no clear response when asked about her favourite subject.
+The meal was cooked before the bell rang for the afternoon break.
+What joy there is in living when you build something that helps people every day!

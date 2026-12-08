@@ -90,11 +90,19 @@ def _child_env() -> dict:
         env.pop(key, None)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"  # loguru prints non-ASCII; Windows consoles default to cp1252
-    # Cap native thread pools so Whisper/ONNX/NumPy don't oversubscribe CPU cores on Windows laptops.
-    threads = str(min(4, max(2, (os.cpu_count() or 4) // 2)))
+    # Cap native thread pools to physical cores (max 4) so Whisper/ONNX/NumPy never starve UI or hyperthreads.
+    phys = psutil.cpu_count(logical=False) or max(2, (os.cpu_count() or 4) // 2)
+    threads = str(min(4, max(2, phys)))
     env.setdefault("OMP_NUM_THREADS", threads)
     env.setdefault("OPENBLAS_NUM_THREADS", threads)
     env.setdefault("MKL_NUM_THREADS", threads)
+    env.setdefault("VECLIB_MAXIMUM_THREADS", threads)
+    env.setdefault("NUMEXPR_NUM_THREADS", threads)
+    env.setdefault("ORT_NUM_THREADS", threads)
+    env.setdefault("CT2_VERBOSE", "0")
+    if sys.platform.startswith("linux"):
+        # Prevents glibc multi-thread arena bloat on Debian 13 (saves ~200-500 MB RAM).
+        env.setdefault("MALLOC_ARENA_MAX", "2")
     return env
 
 
@@ -626,6 +634,51 @@ class Api:
         knowledge.delete(entry_id)
         sync.mark_local_dirty(kb=True)
         self._notify("/api/sync/poke")
+        return {"ok": True}
+
+    # ---------- hybrid voice engine toggle & learned memory review ----------
+
+    def get_voice_mode(self, check_llm: bool = True):
+        from cyno import voice_mode
+
+        return voice_mode.health_snapshot(check_llm=check_llm)
+
+    def set_voice_mode(self, changes: dict):
+        from cyno import voice_mode
+
+        try:
+            voice_mode.save(
+                mode=changes.get("mode"),
+                auto_rescue_to_gemini_live=changes.get("auto_rescue_to_gemini_live"),
+                min_free_ram_gb=changes.get("min_free_ram_gb"),
+                max_cpu_percent=changes.get("max_cpu_percent"),
+            )
+            self._notify("/api/voice-mode", changes)
+            return {"ok": True, **voice_mode.health_snapshot(check_llm=True)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def get_learned_memory(self):
+        from cyno.memory import memory
+
+        return {"entries": memory.list_learned(), "stats": memory.stats()}
+
+    def approve_learned(self, entry_id: int):
+        from cyno import sync
+        from cyno.memory import memory
+
+        try:
+            stored = memory.approve_to_kb(int(entry_id))
+            sync.mark_local_dirty(kb=True)
+            self._notify("/api/sync/poke")
+            return {"ok": True, "entry": stored}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def delete_learned(self, entry_id: int):
+        from cyno.memory import memory
+
+        memory.delete_learned(int(entry_id))
         return {"ok": True}
 
     def suggest_keywords(self, title: str):

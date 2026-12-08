@@ -277,6 +277,7 @@
     </div>
     <button class="nav-item active" data-page="overview">Overview</button>
     <button class="nav-item" data-page="knowledge">Knowledge</button>
+    <button class="nav-item" data-page="learned">Learned</button>
     <button class="nav-item" data-page="games">Games</button>
     <button class="nav-item" data-page="controls">Controls</button>
     <button class="nav-item" data-page="settings">Settings</button>
@@ -319,6 +320,29 @@
         <div class="card convo">
           <div><div class="say-label">Visitor</div><div class="say muted" id="sayUser">Nobody is talking yet.</div></div>
           <div><div class="say-label">Cyno</div><div class="say" id="sayBot">—</div></div>
+        </div>
+      </div>
+
+      <div>
+        <h2>Voice Engine · Live Demo Switch</h2>
+        <div class="card group">
+          <div class="row">
+            <div class="row-main">
+              <div class="row-title">Active voice mode</div>
+              <div class="row-sub" id="voiceModeSub">Switch anytime without restarting. Use Gemini Live Only as an instant demo rescue if CPU throttles.</div>
+            </div>
+            <div class="seg" id="segVoiceMode" role="group" aria-label="Voice engine mode">
+              <button data-v="hybrid">Hybrid (Local LK + Gemini)</button>
+              <button data-v="gemini_live">Gemini Live Only</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <div class="row-title">Auto-rescue to Gemini Live</div>
+              <div class="row-sub" id="voiceHealthSub">Automatically falls back to Gemini Live if free RAM drops below 2 GB, CPU spikes, or local voice file is missing.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="swAutoRescue" checked /><span></span></label>
+          </div>
         </div>
       </div>
 
@@ -371,6 +395,30 @@
         <div class="card group">
           <div class="row search"><input class="field" id="fTry" placeholder="Where is the library?" /><button class="btn" id="btnTry">Check</button></div>
           <div id="tryResults"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= Learned Memory ================= -->
+    <section class="page" id="learned">
+      <div>
+        <h1>Learned Memory</h1>
+        <p class="lede">Questions Cyno didn't know locally, answered by Gemini, and saved automatically for $0 local replies next time.</p>
+      </div>
+
+      <div class="tiles">
+        <div class="card tile"><span class="tile-label">Auto-learned</span><span class="tile-value" id="lmTotal">0</span><span class="tile-note">Stored in local SQLite</span></div>
+        <div class="card tile"><span class="tile-label">Approved to KB</span><span class="tile-value" id="lmApproved">0</span><span class="tile-note">Promoted to knowledge.json</span></div>
+        <div class="card tile"><span class="tile-label">Local hits saved</span><span class="tile-value" id="lmHits">0</span><span class="tile-note">Gemini API calls avoided</span></div>
+      </div>
+
+      <div>
+        <div class="toolbar">
+          <h2 style="margin:0">Review Queue</h2>
+          <button class="btn" id="btnRefreshLearned">Refresh</button>
+        </div>
+        <div class="card group" id="learnedList">
+          <div class="row"><div class="row-main"><div class="row-sub">No learned questions yet. Ask Cyno a new question in Hybrid mode!</div></div></div>
         </div>
       </div>
     </section>
@@ -661,6 +709,8 @@ document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', 
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === b.dataset.page));
   if (b.dataset.page === 'settings') loadSettings();
   if (b.dataset.page === 'knowledge') loadKnowledge();
+  if (b.dataset.page === 'learned') loadLearned();
+  if (b.dataset.page === 'overview') loadVoiceMode();
 }));
 
 // ---------- overview ----------
@@ -1352,11 +1402,91 @@ $('segTheme2').addEventListener('click', async (e) => {
 });
 applyTheme('auto');
 
+// ---------- voice engine toggle & learned memory review ----------
+async function loadVoiceMode() {
+  const m = await call('get_voice_mode', true);
+  if (!m) return;
+  setSeg('segVoiceMode', m.mode || 'hybrid');
+  $('swAutoRescue').checked = m.auto_rescue_to_gemini_live !== false;
+  const ttsState = m.local_tts_ready ? `Voice: ${m.local_tts_model} ready` : `Voice file missing (${m.local_tts_model})`;
+  const llmState = m.local_llm_online ? 'Local LLM: Online' : 'Local LLM: Offline';
+  const ramState = `Free RAM: ${m.ram_free_gb} GB / ${m.ram_total_gb} GB`;
+  $('voiceHealthSub').textContent = `${ttsState} · ${llmState} · ${ramState}`;
+}
+
+$('segVoiceMode').addEventListener('click', async (e) => {
+  const v = e.target.dataset.v; if (!v) return;
+  setSeg('segVoiceMode', v);
+  const res = await call('set_voice_mode', { mode: v });
+  if (res && res.ok) {
+    toast(v === 'hybrid' ? 'Switched to Hybrid (Local Sri Lankan + Gemini)' : 'Demo Rescue: Switched to Gemini Live Only');
+    loadVoiceMode();
+  }
+});
+
+$('swAutoRescue').addEventListener('change', async (e) => {
+  const res = await call('set_voice_mode', { auto_rescue_to_gemini_live: e.target.checked });
+  if (res && res.ok) toast(e.target.checked ? 'Auto-rescue enabled' : 'Auto-rescue disabled');
+});
+
+async function loadLearned() {
+  const data = await call('get_learned_memory');
+  if (!data) return;
+  const st = data.stats || {};
+  $('lmTotal').textContent = st.learned_count || 0;
+  $('lmApproved').textContent = st.approved_count || 0;
+  $('lmHits').textContent = st.total_local_hits || 0;
+
+  const list = $('learnedList');
+  list.innerHTML = '';
+  const entries = data.entries || [];
+  if (!entries.length) {
+    list.innerHTML = '<div class="row"><div class="row-main"><div class="row-sub">No learned questions yet. Ask Cyno a new question in Hybrid mode!</div></div></div>';
+    return;
+  }
+  entries.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const approved = item.status === 'approved';
+    const meta = `[${item.category || 'general'}] · ${item.hit_count || 0} local hits · ${approved ? 'Approved in KB' : 'Auto-learned'}`;
+    row.innerHTML = `
+      <div class="row-main">
+        <div class="row-title"></div>
+        <div class="row-sub" style="margin-top:4px"></div>
+        <div class="row-sub" style="margin-top:4px;opacity:.75;font-size:11px"></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-shrink:0">
+        ${approved ? '' : '<button class="btn primary" data-act="approve">Approve → KB</button>'}
+        <button class="btn" data-act="delete">Delete</button>
+      </div>`;
+    const subs = row.querySelectorAll('.row-sub');
+    row.querySelector('.row-title').textContent = item.canonical_question;
+    subs[0].textContent = item.answer;
+    subs[1].textContent = meta;
+
+    const btnApprove = row.querySelector('[data-act="approve"]');
+    if (btnApprove) {
+      btnApprove.addEventListener('click', async () => {
+        const r = await call('approve_learned', item.id);
+        if (r && r.ok) { toast('Promoted to Campus Knowledge Base!'); loadLearned(); }
+      });
+    }
+    row.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+      await call('delete_learned', item.id);
+      toast('Deleted learned entry');
+      loadLearned();
+    });
+    list.appendChild(row);
+  });
+}
+
+$('btnRefreshLearned').addEventListener('click', loadLearned);
+
 let booted = false;
 async function boot() {
   if (booted) return; booted = true;
   api = window.pywebview.api;
-  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife(); loadWake();
+  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife(); loadWake(); loadVoiceMode();
   const prefs = await call('get_prefs'); if (prefs) applyTheme(prefs.appearance);
 }
 window.addEventListener('pywebviewready', boot);

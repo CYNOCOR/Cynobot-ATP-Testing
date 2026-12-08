@@ -18,7 +18,11 @@ android/.gradle/
 android/build/
 android/app/build/
 data/learned_memory.db
+data/voice_mode.json
 data/voices/*.onnx
 data/voices/*.onnx.json
+models/
 voice-training/dataset/
+voice-training/dataset_*/
+voice-training/masters_48k/
 voice-training/raw_wavs/

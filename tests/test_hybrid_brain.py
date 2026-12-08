@@ -121,6 +121,56 @@ class TestTTSAndModuleImports(unittest.TestCase):
         import cyno.server  # noqa: F401
         import cyno.stt_lobby  # noqa: F401
         import cyno.voice  # noqa: F401
+        import cyno.voice_mode  # noqa: F401
+
+
+class TestVoiceModeAndDemoRescue(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_path = None
+        from cyno import voice_mode
+
+        self._orig_path = voice_mode.MODE_PATH
+        voice_mode.MODE_PATH = Path(self._tmp.name) / "voice_mode.json"
+
+    def tearDown(self):
+        from cyno import voice_mode
+
+        voice_mode.MODE_PATH = self._orig_path
+        self._tmp.cleanup()
+
+    def test_toggle_between_hybrid_and_gemini_live(self):
+        from cyno import voice_mode
+
+        saved = voice_mode.save(mode="gemini_live", auto_rescue_to_gemini_live=True)
+        self.assertEqual(saved["mode"], "gemini_live")
+        mode, reason = voice_mode.resolve_session_mode(gemini_available=True)
+        self.assertEqual(mode, "gemini_live")
+        self.assertEqual(reason, "manual_gemini_live")
+
+        # Switching to hybrid with missing TTS model triggers automatic demo rescue to Gemini Live.
+        voice_mode.save(mode="hybrid", auto_rescue_to_gemini_live=True)
+        with patch("cyno.tts_local.local_tts.is_model_available", return_value=False):
+            mode, reason = voice_mode.resolve_session_mode(gemini_available=True)
+            self.assertEqual(mode, "gemini_live")
+            self.assertEqual(reason, "auto_rescue_missing_tts")
+
+        # When local TTS model IS ready and RAM/CPU are healthy, hybrid runs!
+        with (
+            patch("cyno.tts_local.local_tts.is_model_available", return_value=True),
+            patch("psutil.cpu_percent", return_value=25.0),
+        ):
+            mode, reason = voice_mode.resolve_session_mode(gemini_available=True)
+            self.assertEqual(mode, "hybrid")
+            self.assertEqual(reason, "hybrid_active")
+
+    def test_health_snapshot_fields(self):
+        from cyno import voice_mode
+
+        snap = voice_mode.health_snapshot(check_llm=False)
+        self.assertIn("ram_free_gb", snap)
+        self.assertIn("physical_cores", snap)
+        self.assertIn("local_tts_ready", snap)
 
 
 if __name__ == "__main__":

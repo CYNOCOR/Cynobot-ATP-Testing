@@ -76,6 +76,10 @@ class LocalSriLankanTTS:
     def is_model_available(self) -> bool:
         return self.model_path.is_file()
 
+    def unload(self):
+        with self._lock:
+            self._engine = None
+
     def _ensure_loaded(self):
         if self._engine is not None:
             return

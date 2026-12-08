@@ -560,6 +560,31 @@ async def delete_learned_memory(entry_id: int):
     return {"ok": True}
 
 
+@app.get("/api/voice-mode")
+async def get_voice_mode(check_llm: bool = False):
+    """Current voice engine mode (hybrid vs gemini_live) + live RAM/CPU/TTS health."""
+    from cyno import voice_mode
+
+    return voice_mode.health_snapshot(check_llm=check_llm)
+
+
+@app.post("/api/voice-mode")
+async def set_voice_mode(body: dict):
+    """Instantly toggle Hybrid Local+Gemini vs Gemini Live Only (no restart needed)."""
+    from cyno import voice_mode
+
+    try:
+        saved = voice_mode.save(
+            mode=body.get("mode"),
+            auto_rescue_to_gemini_live=body.get("auto_rescue_to_gemini_live"),
+            min_free_ram_gb=body.get("min_free_ram_gb"),
+            max_cpu_percent=body.get("max_cpu_percent"),
+        )
+        return {"ok": True, **voice_mode.health_snapshot(check_llm=False), **saved}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/qr")
 async def qr(data: str):
     """QR code (SVG) for a fact's link, made locally so it also works offline."""

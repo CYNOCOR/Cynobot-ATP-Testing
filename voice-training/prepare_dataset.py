@@ -1,19 +1,24 @@
-"""Prepare a clean LJSpeech dataset from raw Sri Lankan female voice WAV recordings.
+"""Future-proof dataset builder from 48 kHz 24-bit/16-bit master WAVs ("Record Once, Reuse Forever").
 
 Usage:
+    # For Piper / Matcha-TTS (22,050 Hz):
     python voice-training/prepare_dataset.py \
-        --input-dir voice-training/raw_wavs \
-        --output-dir voice-training/dataset \
-        --whisper-model distil-large-v3
+        --input-dir voice-training/masters_48k \
+        --output-dir voice-training/dataset_22k \
+        --profile piper
 
-What it does:
-  1. Reads every .wav in --input-dir, converts to 22,050 Hz, 16-bit mono.
-  2. Normalizes peak loudness to -3 dB.
-  3. Splits on natural pauses (>0.45s silence) into 2.5s - 11.0s clips.
-  4. Transcribes each clip with faster-whisper (with Sri Lankan + IIT vocabulary prompt).
-  5. Writes LJSpeech-compatible `metadata.csv` (`clip_0001|Transcript text.`) and `wavs/`.
+    # For future Next-Gen models (Qwen3-TTS / Chatterbox / F5-TTS / StyleTTS2 at 24,000 Hz):
+    python voice-training/prepare_dataset.py \
+        --input-dir voice-training/masters_48k \
+        --output-dir voice-training/dataset_24k \
+        --profile nextgen
 
-After running, ALWAYS review and fix any minor typos in `metadata.csv` before uploading to Colab!
+Features:
+  - Never modifies your original 48 kHz 24-bit master recordings.
+  - Supports 16-bit AND 24-bit PCM WAV natively (zero extra audio library required).
+  - Normalizes peak loudness to -3 dB, slices on natural pauses (2.0s - 11.5s).
+  - Auto-exports `golden_reference_24k.wav` (10-15s studio reference for zero-shot models).
+  - Auto-transcribes every clip with `faster-whisper` using the IIT + Sri Lankan prompt.
 """
 
 from __future__ import annotations
@@ -26,18 +31,38 @@ import numpy as np
 
 from cyno.stt_lobby import IIT_SRILANKA_PROMPT
 
-TARGET_SR = 22050
+PROFILE_SR = {
+    "piper": 22050,
+    "matcha": 22050,
+    "nextgen": 24000,   # Qwen3-TTS, Chatterbox, F5-TTS, StyleTTS2, Kokoro
+}
 
 
 def read_wav_mono_float(path: Path) -> tuple[np.ndarray, int]:
+    """Read 16-bit or 24-bit PCM WAV into float32 mono [-1.0, 1.0]."""
     with wave.open(str(path), "rb") as wf:
         ch = wf.getnchannels()
         sw = wf.getsampwidth()
         sr = wf.getframerate()
         raw = wf.readframes(wf.getnframes())
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM WAV (got {sw * 8}-bit)")
-    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+    if sw == 2:
+        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sw == 3:
+        # Unpack 24-bit little-endian signed integers cleanly in NumPy.
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
+        ints = (
+            b[:, 0].astype(np.int32)
+            | (b[:, 1].astype(np.int32) << 8)
+            | (b[:, 2].astype(np.int32) << 16)
+        )
+        ints = np.where(ints >= 0x800000, ints - 0x1000000, ints)
+        arr = ints.astype(np.float32) / 8388608.0
+    elif sw == 4:
+        arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"{path}: unsupported PCM sample width {sw * 8}-bit")
+
     if ch > 1:
         arr = arr.reshape(-1, ch).mean(axis=1)
     return arr, sr
@@ -68,10 +93,10 @@ def slice_on_silence(
     rms_thresh: float = 0.012,
     min_silence_secs: float = 0.45,
     min_clip_secs: float = 2.0,
-    max_clip_secs: float = 11.0,
+    max_clip_secs: float = 11.5,
     pad_secs: float = 0.12,
 ) -> list[np.ndarray]:
-    frame = int(sr * 0.02)  # 20 ms
+    frame = int(sr * 0.02)
     hop = frame
     energies = [
         float(np.sqrt(np.mean(arr[i : i + frame] ** 2)))
@@ -111,7 +136,7 @@ def slice_on_silence(
     return clips
 
 
-def write_wav_pcm16(path: Path, arr: np.ndarray, sr: int = TARGET_SR):
+def write_wav_pcm16(path: Path, arr: np.ndarray, sr: int):
     pcm = (np.clip(arr, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
@@ -121,13 +146,16 @@ def write_wav_pcm16(path: Path, arr: np.ndarray, sr: int = TARGET_SR):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prepare Sri Lankan voice dataset for Piper/Matcha TTS")
-    parser.add_argument("--input-dir", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Build future-proof TTS dataset from 48 kHz master WAVs")
+    parser.add_argument("--input-dir", type=Path, required=True, help="Folder of untouched master WAVs")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Destination dataset folder")
+    parser.add_argument("--profile", choices=list(PROFILE_SR), default="piper")
+    parser.add_argument("--target-sr", type=int, default=None, help="Override target sample rate")
     parser.add_argument("--whisper-model", default="distil-large-v3")
     parser.add_argument("--cpu-threads", type=int, default=4)
     args = parser.parse_args()
 
+    target_sr = args.target_sr or PROFILE_SR[args.profile]
     wavs_out = args.output_dir / "wavs"
     wavs_out.mkdir(parents=True, exist_ok=True)
 
@@ -137,28 +165,37 @@ def main():
 
     from faster_whisper import WhisperModel
 
-    print(f"Loading faster-whisper {args.whisper_model} (INT8)...")
+    print(f"Profile={args.profile} ({target_sr} Hz) | Loading faster-whisper {args.whisper_model} (INT8)...")
     model = WhisperModel(args.whisper_model, device="cpu", compute_type="int8", cpu_threads=args.cpu_threads)
 
     rows = []
     clip_num = 0
     total_secs = 0.0
+    golden_saved = False
 
     for raw_path in raw_files:
         print(f"Processing {raw_path.name}...")
         arr, sr = read_wav_mono_float(raw_path)
-        arr = resample_linear(arr, sr, TARGET_SR)
-        arr = normalize_peak(arr, target_db=-3.0)
-        clips = slice_on_silence(arr, TARGET_SR)
+        arr_norm = normalize_peak(arr, target_db=-3.0)
+
+        # If this is the dedicated Golden Reference take, export a crisp 24 kHz zero-shot reference too!
+        if "golden" in raw_path.stem.lower() and not golden_saved:
+            ref_24k = resample_linear(arr_norm, sr, 24000)
+            write_wav_pcm16(args.output_dir / "golden_reference_24k.wav", ref_24k, 24000)
+            golden_saved = True
+            print(f"  -> Exported zero-shot golden_reference_24k.wav ({len(ref_24k)/24000:.1f}s)")
+
+        arr_out = resample_linear(arr_norm, sr, target_sr)
+        clips = slice_on_silence(arr_out, target_sr)
 
         for clip in clips:
             clip_num += 1
             clip_id = f"lk_{clip_num:04d}"
             out_wav = wavs_out / f"{clip_id}.wav"
-            write_wav_pcm16(out_wav, clip, TARGET_SR)
-            total_secs += len(clip) / TARGET_SR
+            write_wav_pcm16(out_wav, clip, target_sr)
+            total_secs += len(clip) / target_sr
 
-            clip_16k = resample_linear(clip, TARGET_SR, 16000)
+            clip_16k = resample_linear(clip, target_sr, 16000)
             segs, _ = model.transcribe(
                 clip_16k,
                 language="en",
@@ -171,8 +208,8 @@ def main():
 
     meta_path = args.output_dir / "metadata.csv"
     meta_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-    print(f"\nDone! Created {len(rows)} clips ({total_secs / 60:.1f} minutes) in {args.output_dir}")
-    print(f"Next step: proofread {meta_path}, zip {args.output_dir}, and upload to Google Drive for Colab fine-tuning.")
+    print(f"\nDone! Created {len(rows)} clips ({total_secs / 60:.1f} mins) at {target_sr} Hz in {args.output_dir}")
+    print(f"Next: proofread {meta_path}, zip {args.output_dir}, and keep {args.input_dir} backed up forever!")
 
 
 if __name__ == "__main__":
