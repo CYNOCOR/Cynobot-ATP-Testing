@@ -159,7 +159,7 @@
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
   </style>
-  <link rel="stylesheet" href="games2.css?v=5" />
+  <link rel="stylesheet" href="games2.css?v=6" />
 </head>
 <body>
   <canvas id="stage"></canvas>
@@ -798,7 +798,8 @@
       gameRunning: (on) => { gameOn = Boolean(on); refreshStagePause(); },
     };
   </script>
-  <script src="runner.js?v=3"></script>
+  <script src="vendor/three.min.js?v=149"></script>
+  <script src="runner.js?v=5"></script>
   <script src="games.js?v=6"></script>
   <script src="kiosk.js?v=2"></script>
 </body>

@@ -28,7 +28,7 @@ GAMES = {
     "memory": ("Memory Match", "Flip the cards and find every pair.", False),
     "puzzle": ("Picture Puzzle", "Put the broken picture back together.", False),
     "degree": ("Find Your Degree", "Answer a few questions and meet your IIT match.", False),
-    "runner": ("Cyno Run", "Roll, jump and duck past obstacles. How far can you go?", False),
+    "runner": ("Cyno Run", "Swipe to dodge trains, jump barriers and grab batteries in 3D!", False),
     "wordchain": ("Word Chain", "Play by voice: each word starts with the last letter.", True),
 }
 # Lower is better for these (moves or seconds); higher is better for the rest.

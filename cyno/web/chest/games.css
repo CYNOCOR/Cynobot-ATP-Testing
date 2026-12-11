@@ -100,7 +100,71 @@
 .g-mini small { font-size: 13px; color: var(--muted); }
 .g-mini.hidden { display: none; }
 
-/* Cyno Run: the canvas fills the game area */
+/* Cyno Run 3D: full-bleed 3D canvas + sleek glassmorphic HUD */
 .g-run { position: relative; align-self: stretch; flex: 1; min-height: 0; border-radius: 24px; overflow: hidden;
-  border: 1px solid var(--glass-edge); touch-action: none; }
-.run-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
+  border: 1px solid var(--glass-edge); touch-action: none; background: #101b28; }
+.run-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; touch-action: none; }
+.run-hud { position: absolute; inset: 0; pointer-events: none; z-index: 3; display: flex; flex-direction: column; justify-content: space-between; padding: 16px 18px; }
+.run-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.run-pill { display: inline-flex; align-items: center; gap: 12px; padding: 9px 16px; border-radius: 999px;
+  background: rgba(14, 22, 32, 0.58); border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%);
+  color: #fff; font-variant-numeric: tabular-nums; }
+.run-stat { display: inline-flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 600; line-height: 1; }
+.run-stat small { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; opacity: 0.72; text-transform: uppercase; }
+.run-stat svg { width: 18px; height: 18px; flex: none; }
+.run-stat.dist svg { color: #7aefff; }
+.run-stat.pts svg { color: #ffd166; }
+.run-stat.bat { color: #8dff9b; transition: transform 0.18s var(--spring); }
+.run-stat.bat.bump { transform: scale(1.18); }
+.run-sep { width: 1px; height: 18px; background: rgba(255, 255, 255, 0.2); }
+.run-lives { display: inline-flex; align-items: center; gap: 6px; }
+.run-life { width: 13px; height: 20px; border-radius: 3.5px; position: relative;
+  border: 1.8px solid var(--accent); background: rgba(var(--accent-rgb), 0.9);
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.75); transition: transform 0.25s var(--spring), opacity 0.25s, background 0.25s; }
+.run-life::before { content: ""; position: absolute; top: -4px; left: 2.5px; width: 4.5px; height: 2.5px; border-radius: 1px 1px 0 0; background: var(--accent); }
+.run-life.lost { background: transparent; opacity: 0.28; box-shadow: none; transform: scale(0.86); }
+.run-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.run-center.hidden { display: none; }
+.run-ready-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px 30px; border-radius: 28px;
+  background: rgba(14, 22, 32, 0.56); border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); margin-bottom: 14vh; }
+.run-cta { display: inline-flex; align-items: center; gap: 10px; padding: 12px 30px; border-radius: 999px;
+  font-size: 24px; font-weight: 600; color: #fff;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.92), rgba(var(--accent-rgb), 0.65));
+  border: 1px solid rgba(255, 255, 255, 0.32); animation: run-pulse 2.2s ease-in-out infinite; }
+@keyframes run-pulse { 50% { transform: scale(1.04); } }
+.run-hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.run-hint { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92); font-size: 13px; font-weight: 500; }
+.run-hint b { color: #7aefff; font-weight: 700; }
+.run-count-num { font-size: clamp(68px, 11vw, 118px); font-weight: 700; color: #fff; text-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+  animation: run-pop-num 0.42s var(--spring) both; }
+.run-count-sub { padding: 8px 22px; border-radius: 999px; background: rgba(14, 22, 32, 0.62); border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff; font-size: 22px; font-weight: 500; }
+@keyframes run-pop-num { from { opacity: 0; transform: scale(1.55); } to { opacity: 1; transform: scale(1); } }
+.run-fx { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.run-pop { position: absolute; transform: translate(-50%, -50%); font-size: 20px; font-weight: 800; color: #8dff9b;
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.55); animation: run-float-up 0.72s cubic-bezier(0.18, 0.9, 0.3, 1) forwards; white-space: nowrap; }
+.run-pop.close { color: #ffd166; font-size: 17px; letter-spacing: 0.08em; }
+.run-pop.bump { color: #ff9c6e; font-size: 17px; letter-spacing: 0.06em; }
+@keyframes run-float-up { 0% { opacity: 0; transform: translate(-50%, -20%) scale(0.7); } 20% { opacity: 1; transform: translate(-50%, -60%) scale(1.1); } 100% { opacity: 0; transform: translate(-50%, -185%) scale(0.95); } }
+.run-flash { position: absolute; inset: 0; pointer-events: none; z-index: 2; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 48%, rgba(255, 60, 48, 0.55) 100%); transition: opacity 0.12s ease-out; }
+.run-flash.on { opacity: 1; }
+.run-ripple { position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.12); animation: run-rip 0.38s ease-out forwards; }
+@keyframes run-rip { from { opacity: 0.9; transform: scale(0.45); } to { opacity: 0; transform: scale(1.65); } }
+@media (max-width: 680px), (orientation: portrait) {
+  .run-hud { padding: 12px 12px; }
+  .run-top { gap: 8px; }
+  .run-pill { padding: 7px 12px; gap: 8px; }
+  .run-stat { font-size: 15px; gap: 5px; }
+  .run-stat svg { width: 15px; height: 15px; }
+  .run-sep { height: 14px; }
+  .run-life { width: 11px; height: 17px; }
+  .run-ready-card { padding: 18px 20px; max-width: 92%; margin-bottom: 22vh; }
+  .run-cta { font-size: 20px; padding: 11px 24px; }
+  .run-hint { font-size: 12px; padding: 5px 10px; }
+}
