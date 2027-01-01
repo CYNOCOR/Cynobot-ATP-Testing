@@ -155,6 +155,7 @@ class HybridBrain:
         parts = [
             HYBRID_PERSONA,
             f"\nRelevant local facts:\n{facts_block}\n",
+            assistant.today(),
             assistant.instructions_block(),
             games.prompt_block(online=for_gemini),
         ]

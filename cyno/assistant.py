@@ -4,7 +4,11 @@ Read at the start of every conversation, so edits apply to the next visitor with
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from cyno.files import save_json
 
 PATH = Path(__file__).resolve().parent.parent / "data" / "assistant.json"
 
@@ -128,9 +132,18 @@ def save(greeting: str, instructions: str, strict: bool | None = None, on_topic:
         current["on_topic"] = bool(on_topic)
     if social is not None:
         current["social"] = bool(social)
-    PATH.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_json(PATH, current)
     _cache_sig = None
     _cache_data = None
+
+
+def today() -> str:
+    """Without this the model can't know that an event is over, or answer "what day is it?"."""
+    now = datetime.now(ZoneInfo("Asia/Colombo"))
+    return (
+        f"\nIt is now {now:%A} {now.day} {now:%B %Y}, {now:%I:%M %p} in Sri Lanka. Compare every date in the facts with today: "
+        "speak of anything earlier as finished, and never invite people to an event that is over.\n"
+    )
 
 
 def instructions_block() -> str:

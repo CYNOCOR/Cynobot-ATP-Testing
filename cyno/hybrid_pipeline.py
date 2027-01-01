@@ -116,10 +116,8 @@ async def run_hybrid_voice_session(connection: SmallWebRTCConnection, bus: State
 
     wake_cfg = wake.load_settings()
     handoff = wake.claim_handoff()
-    has_wake_question = bool(
-        handoff and handoff.has_trailing_speech and len(handoff.pcm) >= wake.BYTES_PER_SEC * 0.15
-    )
-    handoff_pcm = bytes(handoff.pcm) if has_wake_question else b""
+    handoff_pcm = handoff.take_speech() if handoff else b""
+    has_wake_question = bool(handoff_pcm)
     starting_wc = wordchain_session.active and not wordchain_session.paused
 
     logger.info(

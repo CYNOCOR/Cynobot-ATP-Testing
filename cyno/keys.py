@@ -24,6 +24,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 
+from cyno.files import save_json
+
 ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = ROOT / ".env"
 USAGE_PATH = ROOT / "data" / "usage.json"
@@ -244,7 +246,7 @@ def _save_usage_file(data: dict):
     global _usage_cache, _usage_sig
     try:
         USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        USAGE_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        save_json(USAGE_PATH, data)
         _usage_cache = data
         _usage_sig = _usage_file_sig()
     except OSError:

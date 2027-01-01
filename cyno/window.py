@@ -251,6 +251,12 @@ def _run_qt(args: argparse.Namespace) -> int:
             if hasattr(self, "permissionRequested"):
                 self.permissionRequested.connect(self._on_permission_requested)
             self.fullScreenRequested.connect(self._on_fullscreen_requested)
+            self.renderProcessTerminated.connect(self._on_render_crash)
+
+        def _on_render_crash(self, status: Any, code: int) -> None:
+            """The page itself crashed (out of memory, graphics driver): load it again."""
+            if status != QWebEnginePage.RenderProcessTerminationStatus.NormalTerminationStatus:
+                QTimer.singleShot(1500, lambda: self.setUrl(self.url()))
 
         def _is_local(self, origin: QUrl) -> bool:
             return (origin.host() or "").lower() in LOCAL_HOSTS

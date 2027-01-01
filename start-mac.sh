@@ -50,4 +50,4 @@ if [ "$SERVER_ONLY" -eq 0 ]; then
 fi
 
 echo "Starting Cyno on http://localhost:$PORT  (Ctrl+C to stop)"
-exec .venv/bin/python -m cyno.server
+exec .venv/bin/python -m cyno.supervise   # starts the server, and starts it again if it crashes

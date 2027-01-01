@@ -13,6 +13,7 @@ data/display_profile/
 data/sync_state.json
 data/sync_outbox.json
 data/usage.json
+data/open_windows.json
 cyno-control-error.log
 android/.gradle/
 android/build/

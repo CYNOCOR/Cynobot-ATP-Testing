@@ -7,6 +7,7 @@ connect to /ws and receive the same CYNO_STATE_UPDATE messages.
 import asyncio
 import json
 import time
+from collections import deque
 
 from fastapi import WebSocket
 from loguru import logger
@@ -31,11 +32,42 @@ DEFAULT_STATE = {
 }
 
 
+class _Screen:
+    """One connected display with its own queue, so a slow or frozen screen can't hold up the others."""
+
+    MAX_WAITING = 40  # every message is the whole state, so an old one can be skipped
+    SEND_SECS = 10
+
+    def __init__(self, ws: WebSocket, gone):
+        self.ws = ws
+        self._waiting: deque[str] = deque(maxlen=self.MAX_WAITING)
+        self._more = asyncio.Event()
+        self._gone = gone
+        self.task = asyncio.create_task(self._send())
+
+    def push(self, payload: str):
+        self._waiting.append(payload)
+        self._more.set()
+
+    async def _send(self):
+        try:
+            while True:
+                await self._more.wait()
+                self._more.clear()
+                while self._waiting:
+                    await asyncio.wait_for(self.ws.send_text(self._waiting.popleft()), self.SEND_SECS)
+        except Exception:
+            self._gone(self.ws)
+            try:
+                await asyncio.wait_for(self.ws.close(), 2)  # the page connects again by itself
+            except Exception:
+                pass
+
+
 class StateBus:
     def __init__(self):
         self.state = dict(DEFAULT_STATE)
-        self._clients: set[WebSocket] = set()
-        self._lock = asyncio.Lock()
+        self._clients: dict[WebSocket, _Screen] = {}
 
     def _payload(self, sticky: bool) -> str:
         return json.dumps(
@@ -51,27 +83,18 @@ class StateBus:
 
     async def connect(self, ws: WebSocket):
         await ws.accept()
-        self._clients.add(ws)
-        await ws.send_text(self._payload(sticky=True))
+        screen = self._clients[ws] = _Screen(ws, lambda w: self._clients.pop(w, None))
+        screen.push(self._payload(sticky=True))
 
     def disconnect(self, ws: WebSocket):
-        self._clients.discard(ws)
+        screen = self._clients.pop(ws, None)
+        if screen:
+            screen.task.cancel()
 
-    async def _broadcast(self, payload: str, exclude: WebSocket | None = None):
-        async with self._lock:
-            targets = [ws for ws in self._clients if ws is not exclude]
-            if not targets:
-                return
-            if len(targets) == 1:
-                try:
-                    await targets[0].send_text(payload)
-                except Exception:
-                    self._clients.discard(targets[0])
-                return
-            results = await asyncio.gather(*(ws.send_text(payload) for ws in targets), return_exceptions=True)
-            for ws, res in zip(targets, results):
-                if isinstance(res, Exception):
-                    self._clients.discard(ws)
+    def _broadcast(self, payload: str, exclude: WebSocket | None = None):
+        for ws, screen in list(self._clients.items()):
+            if ws is not exclude:
+                screen.push(payload)
 
     async def update(self, sticky: bool = True, **changes):
         """Merge changes into the state and broadcast if anything changed."""
@@ -79,7 +102,7 @@ class StateBus:
             return
         self.state.update(changes)
         if self._clients:
-            await self._broadcast(self._payload(sticky))
+            self._broadcast(self._payload(sticky))
         logger.debug(f"state -> {changes}")
 
     # Face moments (hearts, a wink, a laugh...): a one-off expression the head screen shows
@@ -96,4 +119,4 @@ class StateBus:
         if len(self._clients) <= 1:
             return
         payload = json.dumps({"type": "CYNO_LEVEL", "v": round(max(0.0, min(1.0, level)), 3)})
-        await self._broadcast(payload, exclude=sender)
+        self._broadcast(payload, exclude=sender)

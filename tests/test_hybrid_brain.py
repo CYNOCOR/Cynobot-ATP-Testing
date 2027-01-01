@@ -3,9 +3,12 @@
 import asyncio
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
+from cyno import assistant
 from cyno.brain import HybridBrain, _clean_spoken, _parse_gemini_json
 from cyno.memory import SemanticMemory
 from cyno.tts_local import LocalSriLankanTTS, split_sentences
@@ -53,6 +56,22 @@ class TestSemanticMemory(unittest.TestCase):
         self.mem.delete_learned(entry_id)
         self.assertEqual(len(self.mem.list_learned()), 0)
 
+    def test_unreviewed_answers_stay_out_of_strict_mode(self):
+        q = "Where is the IIT GP Square canteen?"
+        self.mem.learn(canonical_question=q, answer="The canteen is on the ninth floor, I think.")
+        learned = lambda strict: [h for h in self.mem.search(q, top_k=9, confirmed_only=strict) if h.source == "learned"]
+        self.assertFalse(learned(True), "nobody has confirmed this answer")
+        self.assertTrue(learned(False))
+
+    def test_an_approved_answer_lives_only_in_the_knowledge_base(self):
+        """Otherwise correcting or deleting the fact would leave the old wording in use."""
+        q = "Where is the IIT GP Square canteen?"
+        entry_id = self.mem.learn(canonical_question=q, answer="It is on the ninth floor.")
+        with patch("cyno.memory.knowledge.upsert", side_effect=lambda e: e):
+            self.mem.approve_to_kb(entry_id)
+        for strict in (True, False):
+            self.assertFalse([h for h in self.mem.search(q, top_k=9, confirmed_only=strict) if h.source == "learned"])
+
     def test_searches_curated_knowledge_json(self):
         hits = self.mem.search("Informatics Institute of Technology", top_k=3)
         self.assertTrue(any(h.source == "kb" for h in hits))
@@ -77,12 +96,17 @@ class TestHybridBrain(unittest.TestCase):
         with (
             patch.object(self.brain, "_call_local_llm", new=AsyncMock()) as mock_local,
             patch.object(self.brain, "_call_gemini_and_learn", new=AsyncMock()) as mock_gem,
+            patch("cyno.brain.assistant.load", return_value={**assistant.load(), "strict": False}),
         ):
             reply = asyncio.run(self.brain.answer("What is the IIT library Wi-Fi speed?"))
             self.assertEqual(reply.tier, "tier1_faq")
             self.assertIn("fiber Wi-Fi", reply.text)
             mock_local.assert_not_called()
             mock_gem.assert_not_called()
+
+    def test_knows_what_day_it_is(self):
+        year = str(datetime.now(ZoneInfo("Asia/Colombo")).year)
+        self.assertIn(year, self.brain._build_system_prompt([]).split("It is now", 1)[1][:60])
 
     def test_offline_fallback_uses_local_llm(self):
         with (

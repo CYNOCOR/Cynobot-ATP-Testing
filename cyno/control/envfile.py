@@ -4,6 +4,8 @@ import re
 import shutil
 from pathlib import Path
 
+from cyno.files import save_text
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 ENV = ROOT / ".env"
 EXAMPLE = ROOT / ".env.example"
@@ -65,6 +67,6 @@ def write(updates: dict[str, str | None]):
     for key, value in pending.items():
         if value:
             out.append(f"{key}={value}")
-    ENV.write_text("\n".join(out) + "\n", encoding="utf-8")
+    save_text(ENV, "\n".join(out) + "\n", private=True)
     _cache_sig = None
     _cache_values = None

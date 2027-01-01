@@ -178,6 +178,12 @@ class Api:
         self._log(f"--- server exited (code {code}) ---")
         if code != 0 and not self._stopping and proc is self._proc:
             self._failure = _explain_failure(code, list(tail))
+            # It was running well and crashed: bring it back. One that fails at once has a problem to show instead.
+            if time.time() - (self._started_at or time.time()) >= 30:
+                time.sleep(2)
+                if proc is self._proc and not self._stopping:
+                    self._log("--- restarting the server after a crash ---")
+                    self.start_server(after_crash=True)
 
     def _watch_gemini(self):
         while True:
@@ -257,7 +263,7 @@ class Api:
             return [sys.executable, "--server"]
         return [sys.executable, "-m", "cyno.server"]
 
-    def start_server(self):
+    def start_server(self, after_crash: bool = False):
         if self._owned_running():
             return {"ok": True}
         self._failure, self._stopping = None, False
@@ -270,7 +276,7 @@ class Api:
             self._proc = subprocess.Popen(
                 self._server_cmd(),
                 cwd=ROOT,
-                env=_child_env(),
+                env={**_child_env(), "CYNO_RESTARTED": "1" if after_crash else "0"},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -288,9 +294,9 @@ class Api:
         return {"ok": True}
 
     def stop_server(self):
+        self._stopping = True  # also calls off a restart that is about to happen
         if not self._owned_running():
             return {"ok": True}
-        self._stopping = True
         try:
             parent = psutil.Process(self._proc.pid)
             children = parent.children(recursive=True)

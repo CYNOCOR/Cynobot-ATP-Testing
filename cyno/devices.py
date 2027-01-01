@@ -10,6 +10,8 @@ browser device ids change.
 import json
 from pathlib import Path
 
+from cyno.files import save_json
+
 PATH = Path(__file__).resolve().parent.parent / "data" / "devices.json"
 KINDS = ("mic", "speaker", "camera")
 
@@ -30,7 +32,7 @@ def save(choice: dict) -> dict:
     for k in KINDS:
         if k in choice:
             current[k] = str(choice[k] or "")[:200]
-    PATH.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_json(PATH, current)
     return current
 
 

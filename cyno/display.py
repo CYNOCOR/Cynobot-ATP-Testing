@@ -8,6 +8,8 @@ Control so the ring lines up with the opening. Values are pixels.
 import json
 from pathlib import Path
 
+from cyno.files import save_json
+
 PATH = Path(__file__).resolve().parent.parent / "data" / "display.json"
 DEFAULT_FRAME = {"top": 16, "right": 16, "bottom": 16, "left": 16, "radius": 36}
 LIMITS = {"top": (0, 600), "right": (0, 600), "bottom": (0, 600), "left": (0, 600), "radius": (0, 400)}
@@ -37,7 +39,7 @@ def save_frame(frame: dict) -> dict:
     except (OSError, ValueError):
         data = {}
     data["face_frame"] = frame
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data)
     return frame
 
 
@@ -66,7 +68,7 @@ def save_scene(value: str) -> str:
     except (OSError, ValueError):
         data = {}
     data["chest_scene"] = value
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data)
     return value
 
 
@@ -104,7 +106,7 @@ def save_life(life: dict) -> dict:
     except (OSError, ValueError):
         data = {}
     data["face_life"] = life
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data)
     return life
 
 
@@ -144,5 +146,5 @@ def save_screens(choice: dict) -> dict:
     except (OSError, ValueError):
         data = {}
     data["display_screens"] = cur
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data)
     return cur

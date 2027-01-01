@@ -133,6 +133,8 @@ cyno-brain/
 │   ├── assistant.py            # Greeting, custom instructions, strict/social rules & temperature
 │   ├── greeting.py             # Cached Gemini-voice greeting recorder (uses key failover pool)
 │   ├── bus.py                  # Shared WebSocket StateBus for Chest, Face & Control displays
+│   ├── cards.py                # What each fact's chest card shows (data/cards.json)
+│   ├── supervise.py            # Restarts the server after a crash or freeze (used by start-linux.sh / start-mac.sh)
 │   ├── display.py              # Face alignment frame, calm/sleep life & chest 3D scene settings
 │   ├── devices.py              # Per-browser mic / speaker / camera selection
 │   ├── kiosk.py                # Locked Chrome/Edge kiosk launcher with salted-hash PIN
@@ -151,6 +153,7 @@ cyno-brain/
 │       └── shared/theme.css    # Unified Red / Blue neon theme shared by both screens
 ├── data/
 │   ├── knowledge.json          # IIT facts, keywords, pictures & QR links
+│   ├── cards.json              # Card layouts: maps, people, lists. After changing a fact: python -m cyno.cards
 │   ├── assistant.json          # Greeting, team instructions & answer rules
 │   ├── game_content.json       # Brain Riddles & Find Your Degree quiz content
 │   ├── words_en.txt.gz         # Bundled 204k kid-safe English dictionary for Word Chain

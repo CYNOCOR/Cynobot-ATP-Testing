@@ -18,6 +18,8 @@ from pathlib import Path
 import psutil
 from loguru import logger
 
+from cyno.files import save_json
+
 MODE_PATH = Path(__file__).resolve().parent.parent / "data" / "voice_mode.json"
 
 DEFAULTS = {
@@ -66,7 +68,7 @@ def save(
         cfg["max_cpu_percent"] = min(99.0, max(50.0, float(max_cpu_percent)))
 
     MODE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MODE_PATH.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    save_json(MODE_PATH, cfg)
 
     # If user switched to Gemini Live Only, release heavy local models to free RAM immediately.
     if prev_mode == "hybrid" and cfg["mode"] == "gemini_live":

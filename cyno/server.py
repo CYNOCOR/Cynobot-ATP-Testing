@@ -14,6 +14,7 @@ import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from dotenv import load_dotenv
@@ -32,7 +33,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
 
 from cyno import devices, display, games, greeting, keys, kiosk, knowledge, sync, wake
 from cyno.bus import StateBus
-from cyno.voice import run_voice_session
+from cyno.voice import _make_noise_filter, run_voice_session
 
 ROOT = Path(__file__).resolve().parent
 # The face page ships inside this project, so it is there on every computer the code is
@@ -53,6 +54,8 @@ bus.state["face_moment"] = None  # one-off face expression (hearts, wink, surpri
 bus.state["devices"] = devices.load()  # chosen mic / speaker / camera names ("" = default)
 bus.state["wake_settings"] = wake.load_settings()  # wake-word + crowd filter settings
 webrtc = SmallWebRTCRequestHandler()
+_background: set[asyncio.Task] = set()  # keeps short jobs alive until they finish
+_hung_up: set[str] = set()  # voice links cancelled by the visitor
 
 
 async def _watch_internet():
@@ -61,7 +64,8 @@ async def _watch_internet():
 
     while True:
         try:
-            online = await is_online(timeout=2.0)
+            # One slow answer is not an outage: ask again before telling everyone.
+            online = await is_online(timeout=2.0) or await is_online(timeout=4.0)
             await bus.update(internet_online=online)
         except asyncio.CancelledError:
             return
@@ -76,6 +80,10 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(greeting.prepare())  # record the online greeting once
     net_task = asyncio.create_task(_watch_internet())
     kiosk.publish_token()  # lets Cyno Control open and close the locked chest screen
+    _background.add(warm := asyncio.create_task(asyncio.to_thread(_make_noise_filter, True)))  # first use takes ~2 s: do it now, not with a visitor waiting
+    warm.add_done_callback(_background.discard)
+    _background.add(windows := asyncio.create_task(asyncio.to_thread(kiosk.restore_windows, int(os.getenv("PORT", "7860")), os.getenv("CYNO_RESTARTED") == "1")))
+    windows.add_done_callback(_background.discard)
     sync.start_worker(bus)  # background Supabase KB/config sync + remote telemetry & commands
     yield
     net_task.cancel()
@@ -86,6 +94,32 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Cyno Brain", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+LOCAL_NAMES = {"localhost", "127.0.0.1", "::1", *filter(None, os.getenv("CYNO_ALLOWED_HOSTS", "").replace(" ", "").split(","))}
+
+
+class LocalOnly:
+    """Only this robot's own pages may use the server. A website open in some browser on this computer
+    could otherwise send it commands, or listen in through a name that points to this machine."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (b"host", b"origin")}
+            host = urlsplit("//" + headers.get(b"host", "")).hostname
+            origin = headers.get(b"origin")
+            if host not in LOCAL_NAMES or (origin is not None and urlsplit(origin).hostname not in LOCAL_NAMES):
+                logger.warning(f"Refused a request from {origin or host}")
+                if scope["type"] == "websocket":
+                    await receive()
+                    return await send({"type": "websocket.close", "code": 1008})
+                return await Response("Not allowed", status_code=403)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(LocalOnly)
 
 
 @app.websocket("/ws")
@@ -175,15 +209,36 @@ async def get_wake_mic():
 @app.post("/api/offer")
 async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks):
     async def on_connection(connection: SmallWebRTCConnection):
-        background_tasks.add_task(run_voice_session, connection, bus)
+        async def session():
+            if connection.pc_id not in _hung_up:  # cancelled before it even began
+                await run_voice_session(connection, bus)
+            _hung_up.discard(connection.pc_id)
+
+        background_tasks.add_task(session)
 
     return await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
+
+
+@app.post("/api/hangup")
+async def hangup(body: dict):
+    """The visitor pressed Cancel. A link that never finished connecting would otherwise hold the robot for a minute."""
+    connection = webrtc._pcs_map.get(str(body.get("pc_id", "")))
+    if connection:
+        _hung_up.add(connection.pc_id)
+        await connection.disconnect()
+    return {"ok": True}
 
 
 @app.patch("/api/offer")
 async def ice_candidate(request: SmallWebRTCPatchRequest):
     await webrtc.handle_patch_request(request)
     return {"status": "success"}
+
+
+@app.get("/healthz")
+async def healthz():
+    """For cyno/supervise.py: answering at all is the proof."""
+    return {"ok": True}
 
 
 @app.get("/api/state")
@@ -294,6 +349,14 @@ async def post_chest_stats(body: dict):
     display.chest_stats.clear()
     display.chest_stats.update(keep, at=time.time())
     return {"ok": True}
+
+
+@app.get("/api/cards")
+def get_cards():
+    """Every card, so the chest screen can fetch their pictures ahead of time."""
+    from cyno import assistant
+
+    return [knowledge.card(e) for e in knowledge._entries(assistant.load()["strict"])]
 
 
 @app.get("/api/card/{fact_id}")
@@ -457,7 +520,7 @@ async def kiosk_open(body: dict):
     screens = display.load_screens()
     screen = body.get("screen", screens.get("chest", "auto"))
     try:
-        kiosk.open_locked(f"http://localhost:{os.getenv('PORT', '7860')}/chest/?kiosk=1", screen=screen)
+        await asyncio.to_thread(kiosk.open_locked, f"http://localhost:{os.getenv('PORT', '7860')}/chest/?kiosk=1", screen)
     except ValueError as e:
         return Response(str(e), status_code=400)
     return {**kiosk.status(), "saved_screens": screens}
@@ -468,16 +531,21 @@ async def kiosk_close(body: dict):
     """From Cyno Control (no PIN needed there)."""
     if not kiosk.token_ok(body.get("token", "")):
         return Response("Not allowed", status_code=403)
-    kiosk.close()
+    await asyncio.to_thread(kiosk.close)
     return {**kiosk.status(), "saved_screens": display.load_screens()}
 
 
 @app.post("/api/kiosk/unlock")
 async def kiosk_unlock(body: dict):
     """From the PIN pad on the chest screen: the right PIN closes the locked window."""
-    result = kiosk.check_pin(str(body.get("pin", "")))
+    result = await asyncio.to_thread(kiosk.check_pin, str(body.get("pin", "")))
     if result["ok"]:
-        asyncio.get_running_loop().call_later(0.6, kiosk.close)  # let the page show "Unlocked" first
+        async def unlock():
+            await asyncio.sleep(0.6)  # let the page show "Unlocked" first
+            await asyncio.to_thread(kiosk.close)
+
+        _background.add(task := asyncio.create_task(unlock()))
+        task.add_done_callback(_background.discard)
     return result
 
 

@@ -15,6 +15,8 @@ import time
 from datetime import date
 from pathlib import Path
 
+from cyno.files import save_json
+
 DATA = Path(__file__).resolve().parent.parent / "data"
 SETTINGS_PATH = DATA / "games.json"
 CONTENT_PATH = DATA / "game_content.json"
@@ -25,8 +27,8 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 # id -> (title, one-line description, needs the online voice brain)
 GAMES = {
     "riddles": ("Brain Riddles", "Five quick riddles. How many can you crack?", False),
-    "memory": ("Memory Match", "Flip the cards and find every pair.", False),
-    "puzzle": ("Picture Puzzle", "Put the broken picture back together.", False),
+    "memory": ("Memory Match", "Remember where each picture is and find every pair.", False),
+    "puzzle": ("Picture Puzzle", "Drag the jigsaw pieces back into place.", False),
     "degree": ("Find Your Degree", "Answer a few questions and meet your IIT match.", False),
     "runner": ("Cyno Run", "Run Colombo's coast railway, dodge the trains and find the hidden secrets.", False),
     "wordchain": ("Word Chain", "Play by voice: each word starts with the last letter.", True),
@@ -77,7 +79,7 @@ def save_settings(changes: dict) -> dict:
     for key in ("time_limit_secs", "idle_secs"):
         if key in changes:
             current[key] = changes[key]
-    SETTINGS_PATH.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    save_json(SETTINGS_PATH, current)
     return load_settings()  # re-read so limits are applied
 
 
@@ -147,7 +149,7 @@ def submit_score(game: str, level: str, score: float) -> dict:
     better = old is None or (score < old if game in LOWER_IS_BETTER else score > old)
     if better:
         best[key] = score
-        SCORES_PATH.write_text(json.dumps({"date": date.today().isoformat(), "best": best}, indent=2) + "\n", encoding="utf-8")
+        save_json(SCORES_PATH, {"date": date.today().isoformat(), "best": best})
     return {"best": best[key], "is_best": better}
 
 
@@ -164,6 +166,16 @@ def _admissions_link() -> str:
     return ""
 
 
+def _memory_pictures(items: list) -> list[dict]:
+    """Memory Match picture cards whose file is really there."""
+    media = PUZZLE_DIR.parent
+    return [
+        {"src": f"/media/{i['image']}", "slice": i.get("slice"), "name": i.get("name", ""), "fact": i.get("fact", "")}
+        for i in items
+        if isinstance(i, dict) and i.get("image") and ".." not in i["image"] and (media / i["image"]).is_file()
+    ]
+
+
 def public_config(online: bool) -> dict:
     cfg = load_settings()
     live = enabled_games(online)
@@ -176,6 +188,8 @@ def public_config(online: bool) -> dict:
         "sound": cfg["sound"],
         "riddles": data.get("riddles", []),
         "degree": data.get("degree", {}),
+        "quiz": data.get("quiz", []),
+        "memory": _memory_pictures(data.get("memory", [])),
         "puzzle_images": puzzle_images(),
         "admissions_link": _admissions_link(),
         "best": best_today(),

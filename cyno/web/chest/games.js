@@ -97,6 +97,7 @@
         $('gBar').style.transform = `scaleX(${left / total})`;
       }
       if (limited && left <= 0) { const c = current; stopClock(); if (c && c.onTimeUp) c.onTimeUp(); else close(); return; }
+      if (current && current.loading) lastTouch = Date.now();  // waiting for the game is not walking away
       if (!voiceGame && Date.now() - lastTouch > cfg.idle_secs * 1000) close();
     };
     tick();
@@ -122,15 +123,44 @@
     setTimeout(() => { if (state.expression === expression) post('IDLE'); }, 2600);
   }
 
+  // Small sounds for the tap games. Off with "Game sounds" in Cyno Control.
+  let ac = null;
+  function sound(name) {
+    if (!cfg || cfg.sound === false) return;
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+      const notes = { pick: [[320, 0, 0.04, 0.05]], flip: [[520, 0, 0.05, 0.05]], snap: [[190, 0, 0.05, 0.22], [760, 0.02, 0.07, 0.08]],
+        right: [[659, 0, 0.12, 0.12], [988, 0.08, 0.2, 0.12]], wrong: [[220, 0, 0.16, 0.1], [165, 0.1, 0.2, 0.1]],
+        win: [[523, 0, 0.16, 0.12], [659, 0.1, 0.16, 0.12], [784, 0.2, 0.16, 0.12], [1047, 0.3, 0.4, 0.14]] }[name] || [];
+      notes.forEach(([f, at, len, vol]) => {
+        const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at;
+        o.type = 'triangle'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len + 0.02);
+      });
+    } catch (e) {}
+  }
+  const ready = (urls) => Promise.race([Promise.all(urls.map((u) => { const i = new Image(); i.src = u; return i.decode().catch(() => {}); })), new Promise((r) => setTimeout(r, 4000))]);
+  // A picture, or one of several standing side by side in the same file (slice: [which, how many]).
+  function picStyle({ src, slice }) {
+    const url = `background-image:url('${esc(encodeURI(src))}')`;
+    if (!slice) return `${url};background-size:cover;background-position:center`;
+    const [i, n] = slice, zoom = 1.3;
+    return `${url};background-size:${n * zoom * 100}% auto;background-position:${((i + 0.5) * zoom - 0.5) / (n * zoom - 1) * 100}% 30%`;
+  }
+
   // ---------- menu ----------
   function menu() {
     stopServerWordChainIfNeeded(null);
     current = null;
     const body = shell('Games', false);
-    const tiles = cfg.games;
-    body.innerHTML = `<div class="g-menu">${tiles.map((g, i) => `
-      <button class="g-tile" data-game="${g.id}" style="animation-delay:${i * 0.05}s">
-        ${GAME_ICON[g.id] ? svg(GAME_ICON[g.id]) : ''}<b>${esc(g.title)}</b><span>${esc(g.about)}</span><em>${g.voice ? 'Play by voice' : 'Tap to play'}</em>
+    const first = cfg.games.filter((g) => g.id === 'runner'), tiles = [...first, ...cfg.games.filter((g) => g.id !== 'runner')];
+    const bestOf = (id) => { const k = Object.keys(cfg.best || {}).find((x) => x.startsWith(`${id}:`)); return k ? `Best today: ${FORMAT[id](cfg.best[k])}` : ''; };
+    body.innerHTML = `<div class="m-menu">${tiles.map((g) => `
+      <button class="m-tile m-${g.id} ${g.id === 'runner' ? 'wide' : ''}" data-game="${g.id}" aria-label="${esc(g.title)}. ${esc(g.about)}">
+        <span class="m-cover"><img src="play/logo-${g.id}.svg" alt="" /></span>
+        <span class="m-label"><span>${esc(g.about)}</span>${bestOf(g.id) ? `<small>${esc(bestOf(g.id))}</small>` : ''}</span>
       </button>`).join('')}</div>`;
     body.querySelectorAll('[data-game]').forEach((b) => (b.onclick = () => start(b.dataset.game)));
     startClock(false, false);
@@ -146,8 +176,8 @@
 
   function levelPick(title, question, levels, then) {
     const body = shell(title, false);
-    body.innerHTML = `<div class="g-big">${esc(question)}</div>
-      <div class="g-options ${levels.length < 4 ? 'one' : ''}">${levels.map((l) => `<button class="g-opt" data-level="${esc(l.id)}">${esc(l.label)}</button>`).join('')}</div>`;
+    body.innerHTML = `<img class="p-logo" src="play/logo-${current.id}.svg" alt="" /><div class="g-big">${esc(question)}</div>
+      <div class="p-levels">${levels.map((l) => `<button class="p-glass p-level" data-level="${esc(l.id)}"><b>${esc(l.label)}</b>${l.note ? `<span>${esc(l.note)}</span>` : ''}</button>`).join('')}</div>`;
     body.querySelectorAll('[data-level]').forEach((b) => (b.onclick = () => { current.level = b.dataset.level; then(b.dataset.level); }));
     startClock(false, false);
   }
@@ -161,7 +191,7 @@
     runner: (s) => `${s} points`,
   };
 
-  async function finish(score, headline, note, more = '') {   // more: extra HTML made by the game itself
+  async function finish(score, headline, note, more = '', stars = 0) {   // more: extra HTML made by the game itself
     const { id, level } = current;
     stopClock();
     let best = null, isBest = false;
@@ -174,15 +204,17 @@
     }
     const body = shell(game(id) ? game(id).title : 'Games', false);
     body.innerHTML = `
-      <div class="g-sub">${esc(headline)}</div>
+      <div class="p-result">
+      ${stars ? `<div class="p-stars" role="img" aria-label="${stars} of 3 stars">${[1, 2, 3].map((i) => `<svg viewBox="0 0 24 24" class="${i <= stars ? 'on' : ''}" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.500l6.600-.9z"/></svg>`).join('')}</div>` : ''}
+      <div class="g-big">${esc(headline)}</div>
       ${score != null ? `<div class="g-score">${esc(FORMAT[id](score))}</div>` : ''}
       ${isBest && score != null ? '<div class="g-badge">Best today</div>' : best != null ? `<div class="g-sub">Today's best: ${esc(FORMAT[id](best))}</div>` : ''}
-      ${note ? `<div class="g-sub">${esc(note)}</div>` : ''}${more}
+      ${note ? `<div class="g-sub">${esc(note)}</div>` : ''}</div>${more}
       <div class="g-row"><button class="g-btn primary" id="gAgain">Play again</button><button class="g-btn" id="gMore">More games</button><button class="g-btn" id="gDone">Done</button></div>`;
     $('gAgain').onclick = () => start(id);
     $('gMore').onclick = menu;
     $('gDone').onclick = close;
-    if (score != null) react('HAPPY');
+    if (score != null) { react('HAPPY'); if (id !== 'runner') sound('win'); }
     closeTimer = setTimeout(close, more ? 35000 : 20000);  // back to receptionist mode by itself
   }
 
@@ -193,29 +225,38 @@
   const GAMES = {
     // ---------- Brain Riddles ----------
     riddles() {
-      levelPick('Brain Riddles', 'Choose your level', [{ id: 'easy', label: 'Easy' }, { id: 'medium', label: 'Tricky' }], (level) => {
-        const pool = cfg.riddles.filter((r) => (r.level || 'easy') === level);
+      const levels = [{ id: 'easy', label: 'Easy', note: 'Quick ones to warm up' }, { id: 'medium', label: 'Tricky', note: 'Read them twice' }];
+      if ((cfg.quiz || []).length >= 5) levels.push({ id: 'lanka', label: 'Sri Lanka and IIT', note: 'How well do you know home?' });
+      levelPick('Brain Riddles', 'Choose your level', levels, (level) => {
+        const pool = level === 'lanka' ? cfg.quiz : cfg.riddles.filter((r) => (r.level || 'easy') === level);
         const set = shuffle(pool.length >= 5 ? pool : cfg.riddles).slice(0, 5);
-        let n = 0, right = 0;
+        const marks = [];
+        let n = 0;
         const body = shell('Brain Riddles', true);
-        current.onTimeUp = () => finish(right, "Time's up!");
+        const score = () => marks.filter(Boolean).length;
+        const end = (headline) => finish(score(), headline, '', '', score() >= 5 ? 3 : score() >= 3 ? 2 : score() >= 1 ? 1 : 0);
+        current.onTimeUp = () => end("Time's up!");
         const ask = () => {
-          const r = set[n];
-          const order = shuffle(r.options.map((o, i) => i));
-          body.innerHTML = `<div class="g-step">Riddle ${n + 1} of ${set.length}</div><div class="g-big">${esc(r.q)}</div>
-            <div class="g-options">${order.map((i) => `<button class="g-opt" data-i="${i}">${esc(r.options[i])}</button>`).join('')}</div><div class="g-sub" id="gWhy">&nbsp;</div>`;
-          body.querySelectorAll('.g-opt').forEach((b) => (b.onclick = () => {
-            if (body.dataset.locked) return;
-            body.dataset.locked = '1';
+          const r = set[n], order = shuffle(r.options.map((o, i) => i));
+          let locked = false;
+          body.innerHTML = `<div class="p-dots" role="img" aria-label="Question ${n + 1} of ${set.length}">${set.map((_, i) => `<i class="${i < n ? (marks[i] ? 'yes' : 'no') : i === n ? 'now' : ''}"></i>`).join('')}</div>
+            <div class="p-question">${esc(r.q)}</div>
+            <div class="p-answers">${order.map((i, k) => `<button class="p-glass p-answer" data-i="${i}"><i>${'ABCD'[k] || ''}</i><span>${esc(r.options[i])}</span></button>`).join('')}</div>
+            <div class="p-why" id="gWhy" aria-live="polite"></div>`;
+          body.querySelectorAll('.p-answer').forEach((b) => (b.onclick = () => {
+            if (locked) return;
+            locked = true;
             const ok = Number(b.dataset.i) === r.answer;
-            if (ok) right++;
+            marks[n] = ok;
+            sound(ok ? 'right' : 'wrong');
             b.classList.add(ok ? 'right' : 'wrong');
             body.querySelector(`[data-i="${r.answer}"]`).classList.add('right');
-            $('gWhy').textContent = (ok ? 'Correct! ' : 'Not quite. ') + (r.why || '');
+            body.querySelectorAll('.p-answer:not(.right):not(.wrong)').forEach((x) => x.classList.add('out'));
+            $('gWhy').innerHTML = `<b>${ok ? 'Correct!' : 'Not quite.'}</b> ${esc(r.why || '')}`;
             setTimeout(() => {
-              delete body.dataset.locked;
-              if (current && current.id === 'riddles' && $('gBody') === body) (++n < set.length ? ask() : finish(right, right >= 4 ? 'Brilliant!' : right >= 2 ? 'Nice work!' : 'Good try!'));
-            }, r.why ? 2600 : 1500);
+              if (!current || current.id !== 'riddles' || $('gBody') !== body) return;
+              if (++n < set.length) ask(); else end(score() >= 4 ? 'Brilliant!' : score() >= 2 ? 'Nice work!' : 'Good try!');
+            }, r.why ? 3000 : 1500);
           }));
         };
         ask();
@@ -225,81 +266,73 @@
 
     // ---------- Memory Match ----------
     memory() {
-      const ICONS = FACES;
-      levelPick('Memory Match', 'Choose your level', [{ id: 'easy', label: 'Easy: 6 pairs' }, { id: 'medium', label: 'Tricky: 8 pairs' }], (level) => {
+      const deckOf = cfg.memory && cfg.memory.length >= 8 ? cfg.memory : null;   // pictures; else the line drawings
+      levelPick('Memory Match', 'Choose your level', [{ id: 'easy', label: 'Easy', note: '6 pairs' }, { id: 'medium', label: 'Tricky', note: '8 pairs' }], async (level) => {
         const pairs = level === 'easy' ? 6 : 8;
-        const deck = shuffle(shuffle(ICONS).slice(0, pairs).flatMap((x) => [x, x]));
+        const faces = shuffle(deckOf || FACES).slice(0, pairs), here = current;
+        if (deckOf) await ready(faces.map((f) => f.src));  // the first look must show every picture
+        if (current !== here) return;
+        const deck = shuffle([...faces, ...faces]);
+        const tall = window.innerHeight > window.innerWidth, cols = pairs === 8 ? 4 : tall ? 3 : 4, rows = deck.length / cols;
         const body = shell('Memory Match', true);
-        body.innerHTML = `<div class="g-sub" id="gMoves">Find the pairs</div>
-          <div class="g-cards" style="--cols:4;--rows:${deck.length / 4};grid-template-columns:repeat(4,1fr)">${deck.map((x, i) => `<div class="g-card" data-i="${i}"><div><i class="back">C</i><i class="front">${x}</i></div></div>`).join('')}</div>`;
-        let up = [], moves = 0, found = 0, busy = false;
+        body.innerHTML = `<div class="g-sub" id="gMoves">Look carefully…</div>
+          <div class="p-deck" style="--cols:${cols};--rows:${rows}">${deck.map((x, i) => `<button class="p-card up" data-i="${i}" aria-label="Card ${i + 1}"><span><i class="back"></i><i class="front">${deckOf ? `<u style="${picStyle(x)}"></u>` : x}</i></span></button>`).join('')}</div>
+          <div class="p-why" id="gFact" aria-live="polite"></div>`;
+        const cards = [...body.querySelectorAll('.p-card')];
+        let up = [], moves = 0, found = 0, busy = true;
         current.onTimeUp = () => finish(null, "Time's up!", `You found ${found} of ${pairs} pairs.`);
-        body.querySelectorAll('.g-card').forEach((c) => (c.onclick = () => {
+        // Everyone gets one look before the cards turn over.
+        const peek = setTimeout(() => { cards.forEach((c) => c.classList.remove('up')); busy = false; if ($('gMoves')) $('gMoves').textContent = 'Now find the pairs'; }, level === 'easy' ? 2200 : 2800);
+        activeCleanup = () => clearTimeout(peek);
+        cards.forEach((c) => (c.onclick = () => {
           if (busy || c.classList.contains('up')) return;
+          sound('flip');
           c.classList.add('up'); up.push(c);
           if (up.length < 2) return;
-          moves++; $('gMoves').textContent = `${moves} ${moves === 1 ? 'move' : 'moves'}`;
+          moves++; $('gMoves').textContent = `${moves} ${moves === 1 ? 'move' : 'moves'}, ${found} of ${pairs} pairs`;
           const [a, b] = up; up = [];
-          if (deck[a.dataset.i] === deck[b.dataset.i]) {
-            a.classList.add('done'); b.classList.add('done');
-            if (++found === pairs) setTimeout(() => { if (current && current.id === 'memory') finish(moves, 'All pairs found!'); }, 700);
+          const face = deck[a.dataset.i];
+          if (face === deck[b.dataset.i]) {
+            found++;
+            setTimeout(() => { a.classList.add('done'); b.classList.add('done'); sound('right'); }, 320);
+            $('gMoves').textContent = `${moves} ${moves === 1 ? 'move' : 'moves'}, ${found} of ${pairs} pairs`;
+            if (face.name) $('gFact').innerHTML = `<b>${esc(face.name)}</b> ${esc(face.fact || '')}`;
+            if (found === pairs) setTimeout(() => { if (current && current.id === 'memory' && $('gBody') === body) finish(moves, 'All pairs found!', '', '', moves <= pairs * 1.5 ? 3 : moves <= pairs * 2.2 ? 2 : 1); }, face.fact ? 2200 : 900);
           } else {
             busy = true;
-            setTimeout(() => { a.classList.remove('up'); b.classList.remove('up'); busy = false; }, 850);
+            setTimeout(() => { a.classList.remove('up'); b.classList.remove('up'); busy = false; }, 900);
           }
         }));
         startClock(true, false);
       });
     },
 
-    // ---------- Picture Puzzle ----------
+    // ---------- Picture Puzzle (puzzle.js) ----------
     puzzle() {
       if (!cfg.puzzle_images.length) { const b = shell('Picture Puzzle', false); b.innerHTML = '<div class="g-sub">No puzzle pictures yet. Add some in Cyno Control.</div>'; startClock(false, false); return; }
-      levelPick('Picture Puzzle', 'How many pieces?', [{ id: 'easy', label: 'Easy: 4 pieces' }, { id: 'medium', label: 'Medium: 9 pieces' }, { id: 'hard', label: 'Hard: 16 pieces' }], (level) => {
-        const n = { easy: 2, medium: 3, hard: 4 }[level];
+      levelPick('Picture Puzzle', 'How many pieces?', [{ id: 'easy', label: '6 pieces', note: 'Easy' }, { id: 'medium', label: '12 pieces', note: 'Medium' }, { id: 'hard', label: '24 pieces', note: 'Hard' }], (level) => {
+        const [cols, rows, hint] = { easy: [3, 2, 0.28], medium: [4, 3, 0.18], hard: [6, 4, 0.1] }[level];
         const src = cfg.puzzle_images[Math.floor(Math.random() * cfg.puzzle_images.length)];
         const body = shell('Picture Puzzle', true);
         body.innerHTML = '<div class="g-sub">Loading picture…</div>';
         const img = new Image();
         img.onerror = () => { body.innerHTML = '<div class="g-sub">That picture could not be loaded.</div>'; };
-        img.onload = () => {
+        img.onload = async () => {
+          try { if (!window.CynoPuzzle) await loadScript('puzzle.js?v=1'); } catch (e) { img.onerror(); return; }
           if (!current || current.id !== 'puzzle' || $('gBody') !== body) return;
-          body.innerHTML = `<div class="g-sub" id="gHint">Tap two pieces to swap them</div>
-            <div class="g-puzzle"><div class="g-board" id="gBoard"></div><div class="g-ref"><img src="${esc(src)}" alt="" />Finished picture</div></div>`;
-          const board = $('gBoard');
-          const fit = () => {  // biggest board that keeps the picture's shape
-            const maxH = Math.max(160, window.innerHeight - 250), maxW = Math.max(200, Math.min(window.innerWidth - (window.innerWidth > 760 ? 290 : 60), 1000));
-            const ratio = img.naturalWidth / img.naturalHeight;
-            const w = Math.min(maxW, maxH * ratio);
-            board.style.width = `${w}px`; board.style.height = `${w / ratio}px`;
-            board.style.gridTemplateColumns = `repeat(${n}, 1fr)`; board.style.gridTemplateRows = `repeat(${n}, 1fr)`;
-          };
-          fit(); window.addEventListener('resize', fit);
-          activeCleanup = () => window.removeEventListener('resize', fit);
-          activeCleanup = () => window.removeEventListener('resize', fit);
-          let order = shuffle([...Array(n * n).keys()]);
-          while (order.every((v, i) => v === i)) order = shuffle(order);
-          let pick = null, began = Date.now(), solved = false;
-          const draw = () => {
-            board.innerHTML = order.map((piece, slot) => {
-              const r = Math.floor(piece / n), c = piece % n;
-              return `<div class="g-piece ${slot === pick ? 'pick' : ''}" data-slot="${slot}" style="background-image:url('${esc(src)}');background-size:${n * 100}% ${n * 100}%;background-position:${n > 1 ? (c / (n - 1)) * 100 : 0}% ${n > 1 ? (r / (n - 1)) * 100 : 0}%"></div>`;
-            }).join('');
-            board.querySelectorAll('.g-piece').forEach((p) => (p.onclick = () => {
-              if (solved) return;
-              const slot = Number(p.dataset.slot);
-              if (pick === null) { pick = slot; return draw(); }
-              if (pick !== slot) [order[pick], order[slot]] = [order[slot], order[pick]];
-              pick = null; draw();
-              if (order.every((v, i) => v === i)) {
-                solved = true; board.classList.add('solved'); window.removeEventListener('resize', fit);
-                const secs = Math.max(1, Math.round((Date.now() - began) / 1000));
-                setTimeout(() => { if (current && current.id === 'puzzle') finish(secs, 'Picture complete!'); }, 1100);
-              }
-            }));
-          };
-          draw();
-          current.onTimeUp = () => { window.removeEventListener('resize', fit); finish(null, "Time's up!", 'So close. Try again with fewer pieces?'); };
+          body.innerHTML = '<div class="g-sub" id="gHint">Drag each piece to its place</div><div class="p-puzzle" id="gJig"></div>';
+          const began = Date.now(), total = cols * rows;
+          const jig = CynoPuzzle.start($('gJig'), {
+            img, cols, rows, hint, sound,
+            onMove: (placed) => { lastTouch = Date.now(); if (placed) $('gHint').textContent = `${placed} of ${total} pieces in place`; },
+            onDone: () => {
+              const secs = Math.max(1, Math.round((Date.now() - began) / 1000));
+              $('gHint').textContent = 'Picture complete!';
+              setTimeout(() => { if (current && current.id === 'puzzle' && $('gBody') === body) finish(secs, 'Picture complete!', '', '', secs <= total * 3 ? 3 : secs <= total * 5 ? 2 : 1); }, 1800);
+            },
+          });
+          activeCleanup = () => jig.stop();
+          current.onTimeUp = () => finish(null, "Time's up!", 'So close. Try again with fewer pieces?');
           startClock(true, false);
         };
         img.src = src;
@@ -310,6 +343,7 @@
     degree() {
       const d = cfg.degree || {};
       if (!(d.levels && d.questions && d.programmes)) return menu();
+      const LIKES = { code: 'building software', ai: 'smart machines', data: 'data and patterns', business: 'leading and organising', money: 'money and markets', security: 'keeping systems safe', design: 'design' };
       levelPick('Find Your Degree', 'Where are you in your studies?', d.levels, (level) => {
         const tally = {};
         let n = 0;
@@ -317,29 +351,34 @@
         current.onTimeUp = close;
         const result = () => {
           stopClock();
-          const options = d.programmes[level] || [];
-          const scored = options.map((p) => ({ p, s: Object.entries(p.tags || {}).reduce((t, [k, w]) => t + w * (tally[k] || 0), 0) }));
-          scored.sort((a, b) => b.s - a.s);
-          const top = scored[0] && scored[0].p, next = scored[1] && scored[1].p;
-          if (!top) return menu();
+          const scored = (d.programmes[level] || []).map((p) => ({ p, s: Object.entries(p.tags || {}).reduce((t, [k, w]) => t + w * (tally[k] || 0), 0) })).sort((a, b) => b.s - a.s);
+          if (!scored.length) return menu();
+          const [top, ...rest] = scored.map((x) => x.p);
+          // Say why, from the visitor's own answers.
+          const likes = Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([k]) => LIKES[k]).filter(Boolean).slice(0, 2);
           const out = shell('Find Your Degree', false);
-          out.innerHTML = `<div class="g-step">Your IIT match</div>
-            <div class="g-result-card"><div><h2>${esc(top.name)}</h2><p>${esc(top.why || '')}</p>
-              ${next ? `<p style="margin-top:10px">Also worth a look: ${esc(next.name)}.</p>` : ''}
-              <p style="margin-top:10px">Ask me about it, or talk to the admissions team to be sure.</p></div>
-              ${cfg.admissions_link ? `<div class="qr"><img src="/api/qr?data=${encodeURIComponent(cfg.admissions_link)}" alt="QR code" /><span>${cfg.admissions_link.startsWith('mailto:') ? 'Scan to email admissions' : 'Scan with your phone'}</span></div>` : ''}</div>
+          out.innerHTML = `<div class="p-glass p-match"><div class="p-match-pic"></div><div class="p-match-body"><div>
+              <h2>${esc(top.name)}</h2><p>${esc(top.why || '')}</p>
+              ${likes.length ? `<p>Your answers lean towards ${esc(likes.join(' and '))}.</p>` : ''}
+              ${rest.length ? `<h3>Also worth a look</h3><ul>${rest.slice(0, 2).map((p) => `<li>${esc(p.name)}</li>`).join('')}</ul>` : ''}</div>
+              ${cfg.admissions_link ? `<div class="c-qr"><img src="/api/qr?data=${encodeURIComponent(cfg.admissions_link)}" alt="QR code" /><span>${cfg.admissions_link.startsWith('mailto:') ? 'Scan to email admissions' : 'Scan with your phone'}</span></div>` : ''}</div></div>
+            <div class="g-sub">This is only a guide. Ask me about it, or talk to the admissions team.</div>
             <div class="g-row"><button class="g-btn primary" id="gAgain">Try again</button><button class="g-btn" id="gMore">More games</button><button class="g-btn" id="gDone">Done</button></div>`;
           $('gAgain').onclick = () => start('degree'); $('gMore').onclick = menu; $('gDone').onclick = close;
-          react('HAPPY');
+          react('HAPPY'); sound('win');
           closeTimer = setTimeout(close, 45000);
         };
         const ask = () => {
           const q = d.questions[n];
-          body.innerHTML = `<div class="g-step">Question ${n + 1} of ${d.questions.length}</div><div class="g-big">${esc(q.q)}</div>
-            <div class="g-options">${q.options.map((o, i) => `<button class="g-opt" data-i="${i}">${esc(o.label)}</button>`).join('')}</div>`;
-          body.querySelectorAll('.g-opt').forEach((b) => (b.onclick = () => {
+          body.innerHTML = `<div class="p-dots" role="img" aria-label="Question ${n + 1} of ${d.questions.length}">${d.questions.map((_, i) => `<i class="${i < n ? 'yes' : i === n ? 'now' : ''}"></i>`).join('')}</div>
+            <div class="p-question">${esc(q.q)}</div>
+            <div class="p-answers">${q.options.map((o, i) => `<button class="p-glass p-answer" data-i="${i}"><span>${esc(o.label)}</span></button>`).join('')}</div>`;
+          let locked = false;
+          body.querySelectorAll('.p-answer').forEach((b) => (b.onclick = () => {
+            if (locked) return;
+            locked = true; b.classList.add('chosen'); sound('flip');
             Object.entries(q.options[Number(b.dataset.i)].tags || {}).forEach(([k, w]) => (tally[k] = (tally[k] || 0) + w));
-            ++n < d.questions.length ? ask() : result();
+            setTimeout(() => { if (current && current.id === 'degree' && $('gBody') === body) (++n < d.questions.length ? ask() : result()); }, 320);
           }));
         };
         ask();
@@ -349,7 +388,7 @@
 
     // ---------- Cyno Run (run3d/) ----------
     runner() {
-      levelPick('Cyno Run', 'Choose your level', [{ id: 'easy', label: 'Easy · 3 lives' }, { id: 'normal', label: 'Normal · 1 life' }], async (level) => {
+      levelPick('Cyno Run', 'Choose your level', [{ id: 'easy', label: 'Easy', note: '3 lives' }, { id: 'normal', label: 'Normal', note: '1 life, faster' }], async (level) => {
         const body = shell('Cyno Run', true);
         body.innerHTML = '<div class="g-run" id="gRun"></div>';
         const here = current, showing = () => current === here && $('gBody') === body;
@@ -360,11 +399,13 @@
         here.onPause = () => { held = true; if (run) run.pause(); };
         here.onResume = () => { held = false; if (run) run.resume(); };
         here.onTimeUp = () => (run ? over(run.stop(), "Time's up!") : close());
+        here.loading = true;
         startClock(false, false);  // the two minutes begin with the first step, not while it loads
         const options = {
           level,
           sound: cfg.sound !== false,
-          onStart: () => { if (showing()) startClock(true, false); },
+          onReady: () => { here.loading = false; lastTouch = Date.now(); },
+          onStart: () => { here.loading = false; if (showing()) startClock(true, false); },
           onCrash: () => faceMoment('dizzy'),  // a life lost (Easy): the head screen sees stars
           onOver: (r) => { if (showing()) over(r, 'Crashed!'); },
         };
@@ -375,6 +416,7 @@
           if (run) run.stop();
           $('gRun').className = 'g-run'; $('gRun').innerHTML = '';
           run = CynoRunner.start($('gRun'), options);
+          here.loading = false;
           if (held) run.pause();
           startClock(true, false);
         };
@@ -410,22 +452,34 @@
   };
 
   // Word Chain UI renders directly from authoritative server state (state.wordchain).
+  let chainDrawn = '';
   function drawChain(body) {
     if (!body) return;
-    const wc = state.wordchain || {};
+    const wc = state.wordchain || {}, live = state.voice_status === 'LIVE';
     if (!wc.bot_word) {
-      body.innerHTML = `<div class="g-sub">${state.voice_status === 'LIVE' ? 'Starting Word Chain…' : 'Connecting voice…'}</div>
-        <div class="g-big">Get ready to play Word Chain!</div>
-        <div class="g-sub">Cynobot says a word. Say a real English word starting with its last letter.</div>`;
+      const html = `<div class="p-question">Get ready to play Word Chain</div>
+        <div class="g-sub">I say a word. You say an English word that starts with its last letter.</div>
+        <div class="m-words big"><i>robo<b>t</b></i><i>tige<b>r</b></i><i>rive<b>r</b></i></div>
+        <div class="p-mic"><i></i>${live ? 'Starting…' : 'Connecting voice…'}</div>`;
+      if (body.dataset.drawn !== html) { body.innerHTML = html; body.dataset.drawn = html; }
       return;
     }
-    const words = wc.score || 0;
-    const chain = wc.chain || [];
-    const feedback = wc.last_feedback || (words ? `${words} ${words === 1 ? 'word' : 'words'} so far` : 'Your turn!');
-    body.innerHTML = `<div class="g-sub">Cynobot's word</div><div class="g-word">${esc(wc.bot_word)}</div>
-      <div class="g-big">Your letter is <span class="g-letter">${esc(wc.expected_letter)}</span></div>
-      <div class="g-chain">${chain.slice(-14).map((w) => `<span class="${w.by === 'me' ? 'me' : ''}">${esc(w.word)}</span>`).join('')}</div>
-      <div class="g-sub">${esc(feedback)} · ${words} ${words === 1 ? 'word' : 'words'} · Say “hint” or “stop” anytime</div>`;
+    const words = wc.score || 0, chain = wc.chain || [], word = String(wc.bot_word);
+    const turn = !live ? 'wait' : state.expression === 'SPEAKING' || state.expression === 'GREET' ? 'bot' : state.expression === 'THINKING' ? 'check' : 'you';
+    // Redraw only what changed: a new word slides in once instead of with every small update.
+    if (chainDrawn !== `${chain.length}:${word}` || !body.querySelector('.p-wc')) {
+      chainDrawn = `${chain.length}:${word}`;
+      delete body.dataset.drawn;
+      body.innerHTML = `<div class="p-wc"><div class="g-sub">My word</div>
+        <div class="p-word">${[...word].map((c, i, a) => `<i class="${i === a.length - 1 ? 'last' : ''}" style="animation-delay:${i * 40}ms">${esc(c)}</i>`).join('')}</div>
+        <div class="p-question">Say a word that starts with <b class="p-letter">${esc(wc.expected_letter)}</b></div>
+        <div class="p-mic" id="gTurn"><i></i><span></span></div><div class="p-why" id="gSay" aria-live="polite"></div>
+        <div class="p-chain">${chain.slice(-9).map((w) => `<span class="${w.by === 'me' ? 'me' : ''}">${esc(w.word)}</span>`).join('')}</div>
+        <div class="g-sub"><b class="p-count">${words}</b> ${words === 1 ? 'word' : 'words'} from you. Say “hint” or “stop” any time.</div></div>`;
+    }
+    $('gTurn').className = `p-mic t-${turn}`;
+    $('gTurn').lastElementChild.textContent = { wait: 'Connecting voice…', bot: 'My turn', check: 'Checking your word…', you: 'Your turn: I’m listening' }[turn];
+    $('gSay').textContent = wc.last_feedback && wc.last_feedback !== 'Your turn!' ? wc.last_feedback : '';
   }
 
   // ---------- the head screen follows the game ----------

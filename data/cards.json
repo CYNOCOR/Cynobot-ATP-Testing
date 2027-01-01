@@ -1,0 +1,547 @@
+{
+  "_note": "How each fact looks on the chest screen. 'for' ties a layout to the exact fact in knowledge.json: when its answer, picture or link changes, the screen shows the new version as plain text until the layout here is updated too (then run: python -m cyno.cards).",
+  "cards": {
+    "about": {
+      "for": "c5f793aa09",
+      "image": "iit-building.jpg",
+      "rows": [
+        [
+          "Founded",
+          "1990, in Colombo"
+        ],
+        [
+          "Founder",
+          "Dr. Gamini Wickramasinghe"
+        ],
+        [
+          "Began with",
+          "22 students and 6 lecturers"
+        ],
+        [
+          "A first",
+          "The first private institute in Sri Lanka to offer British degrees"
+        ]
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/about/",
+        "label": "Scan to read more"
+      }
+    },
+    "partners": {
+      "for": "2425103ca4",
+      "image": "partner-university-logos.jpg",
+      "fit": "whole",
+      "rows": [
+        [
+          "Our undergraduate degrees",
+          "University of Westminster and Robert Gordon University, UK"
+        ]
+      ],
+      "lists": [
+        {
+          "title": "Other academic partners",
+          "items": [
+            "University of Hertfordshire",
+            "Macquarie University",
+            "Western Sydney University"
+          ]
+        }
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/course/",
+        "label": "Scan for all courses"
+      }
+    },
+    "contact": {
+      "for": "edf66f760d",
+      "rows": [
+        [
+          "Hotline",
+          "+94 766 760 760"
+        ],
+        [
+          "Email",
+          "info@iit.ac.lk"
+        ]
+      ],
+      "big": true,
+      "qr": {
+        "data": "tel:+94766760760",
+        "label": "Scan to call us"
+      }
+    },
+    "campuses": {
+      "for": "837f248966",
+      "places": [
+        {
+          "tab": "Main Campus",
+          "name": "Main Campus",
+          "address": "57 Ramakrishna Road, Colombo 6",
+          "find": "Informatics Institute of Technology, 57 Ramakrishna Road, Colombo",
+          "offline": "main-campus-map.png"
+        },
+        {
+          "tab": "City Campus",
+          "name": "City Campus",
+          "address": "435 Galle Road, Colombo 3",
+          "find": "435 Galle Road, Colombo 3, Sri Lanka"
+        },
+        {
+          "tab": "Computing",
+          "name": "School of Computing",
+          "address": "10 Trelawney Place, Colombo 4",
+          "find": "10 Trelawney Place, Colombo 4, Sri Lanka"
+        },
+        {
+          "tab": "Business",
+          "name": "Business School",
+          "address": "528 R. A. De Mel Mawatha, Colombo 3",
+          "find": "528 R. A. De Mel Mawatha, Colombo 3, Sri Lanka"
+        }
+      ]
+    },
+    "regional": {
+      "for": "3bcacce690",
+      "places": [
+        {
+          "tab": "Galle",
+          "name": "Galle Regional Centre",
+          "address": "36 Colombo Road, Kaluwella, Galle",
+          "phone": "+94 76 256 2563",
+          "find": "36 Colombo Road, Kaluwella, Galle, Sri Lanka",
+          "photo": [
+            "galle-and-kurunegala-centres.jpg",
+            0,
+            2
+          ]
+        },
+        {
+          "tab": "Kurunegala",
+          "name": "Kurunegala Regional Centre",
+          "address": "109 Bauddhaloka Mawatha, Kurunegala",
+          "phone": "+94 744 430 060",
+          "find": "109 Bauddhaloka Mawatha, Kurunegala, Sri Lanka",
+          "photo": [
+            "galle-and-kurunegala-centres.jpg",
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    "admission_process": {
+      "for": "90d3799399",
+      "rows": [
+        [
+          "Before you come",
+          "Book an appointment with the admissions office or a careers counsellor"
+        ],
+        [
+          "Where to register",
+          "In person at the Main Campus, 57 Ramakrishna Road, Colombo 6"
+        ],
+        [
+          "Interview",
+          "Part of the process. You must be there yourself"
+        ],
+        [
+          "International students",
+          "Email admissions@iit.ac.lk"
+        ]
+      ],
+      "qr": {
+        "data": "mailto:admissions@iit.ac.lk?subject=Admission%20enquiry",
+        "label": "Scan to email admissions"
+      }
+    },
+    "undergraduate": {
+      "for": "633f591946",
+      "image": "iit-graduation.jpg",
+      "lists": [
+        {
+          "items": [
+            "Computer Science",
+            "Software Engineering",
+            "Artificial Intelligence and Data Science",
+            "Artificial Intelligence",
+            "AI and Data Engineering",
+            "Business Computing",
+            "Business Data Analytics",
+            "Fintech with Data Analytics",
+            "Business Management",
+            "Bachelor of Business Administration"
+          ]
+        }
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/course/",
+        "label": "Scan for all courses"
+      }
+    },
+    "postgraduate": {
+      "for": "6226fe1165",
+      "image": "iit-graduates.jpg",
+      "lists": [
+        {
+          "items": [
+            "MSc AI Engineering",
+            "MSc Applied Artificial Intelligence",
+            "MSc Business Analytics",
+            "MSc Information Technology",
+            "MSc Big Data Analytics",
+            "MSc Cyber Security and Forensics",
+            "MSc Advanced Software Engineering",
+            "MA Fashion Business Management"
+          ]
+        }
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/course/",
+        "label": "Scan for all courses"
+      }
+    },
+    "foundation": {
+      "for": "9dfe757209",
+      "image": "foundation-batch-september-2026.jpg",
+      "lists": [
+        {
+          "title": "UK accredited diplomas",
+          "items": [
+            "Business Technology",
+            "Computing",
+            "Business Management"
+          ]
+        }
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/course/",
+        "label": "Scan for all courses"
+      }
+    },
+    "facilities": {
+      "for": "f205ab1afb",
+      "image": "iit-library.jpg",
+      "lists": [
+        {
+          "items": [
+            "Library with over 10,000 books",
+            "Air-conditioned classrooms",
+            "Student lounge",
+            "Cafeteria",
+            "Swimming pool",
+            "Sports facilities"
+          ]
+        }
+      ],
+      "qr": {
+        "data": "https://www.iit.ac.lk/student-life/facilities/",
+        "label": "Scan to see them all"
+      }
+    },
+    "admissions_office_location": {
+      "for": "f5566d85ab",
+      "sign": {
+        "floor": "G",
+        "where": "Ground Floor, to your left",
+        "building": "Spencer Building"
+      }
+    },
+    "auditorium": {
+      "for": "1ac7ee18c9",
+      "sign": {
+        "floor": "5",
+        "where": "5th Floor",
+        "building": "GP Square Building"
+      }
+    },
+    "deans": {
+      "for": "ffd05854a6",
+      "people": [
+        {
+          "name": "Ruvan Weerasinghe",
+          "role": "Dean (Academic)",
+          "photo": [
+            "iit-deans-and-heads.jpg",
+            1,
+            4
+          ]
+        },
+        {
+          "name": "Dr. Dilhari Attygalle",
+          "role": "Dean, School of Computing",
+          "photo": [
+            "iit-deans-and-heads.jpg",
+            0,
+            4
+          ]
+        },
+        {
+          "name": "Prof. P.S.M. Gunaratne",
+          "role": "Dean, IIT Business School",
+          "photo": [
+            "iit-deans-and-heads.jpg",
+            2,
+            4
+          ]
+        },
+        {
+          "name": "Prof. Nihal Kodikara",
+          "role": "Head of Department, School of Computing",
+          "photo": [
+            "iit-deans-and-heads.jpg",
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    "cynobot": {
+      "for": "0c9fce145f",
+      "image": "cynocor-logo.png",
+      "fit": "dark",
+      "rows": [
+        [
+          "What I am",
+          "Cynocor's first human-sized AI assistant robot"
+        ],
+        [
+          "My job here",
+          "IIT's robot receptionist"
+        ],
+        [
+          "Who built me",
+          "Cynocor, a startup our team started to build projects like me"
+        ]
+      ],
+      "qr": {
+        "data": "https://cynocor.com.lk",
+        "label": "Scan to meet my makers"
+      }
+    },
+    "cynocor": {
+      "for": "f5e7cca645",
+      "image": "cynocor-logo.png",
+      "fit": "dark",
+      "rows": [
+        [
+          "What we build",
+          "Software, automation, AI and IoT systems"
+        ],
+        [
+          "From",
+          "Web and mobile platforms to AI workflows"
+        ],
+        [
+          "Mission",
+          "Advanced systems that let clients scale without friction"
+        ]
+      ],
+      "qr": {
+        "data": "https://cynocor.com.lk",
+        "label": "Scan for cynocor.com.lk"
+      }
+    },
+    "cynocor_team": {
+      "for": "c46825c52a",
+      "people": [
+        {
+          "name": "Chanul Dilhara",
+          "role": "Product direction and technical architecture"
+        },
+        {
+          "name": "Ravindu Umapathi",
+          "role": "Business development and strategy"
+        },
+        {
+          "name": "Chamupathi Dewdunu",
+          "role": "Systems engineering and cloud infrastructure"
+        },
+        {
+          "name": "Amanya Rubasinghe",
+          "role": "Product experience and UI design"
+        },
+        {
+          "name": "Ashendra Liyanage",
+          "role": "Quality assurance and testing"
+        }
+      ],
+      "qr": {
+        "data": "https://cynocor.com.lk/team.html",
+        "label": "Scan to meet the team"
+      }
+    },
+    "cynocor_contact": {
+      "for": "bb14b32aa4",
+      "rows": [
+        [
+          "Phone and WhatsApp",
+          "+94 74 232 1760"
+        ],
+        [
+          "Email",
+          "cynocorofficial@gmail.com"
+        ],
+        [
+          "Website",
+          "cynocor.com.lk"
+        ]
+      ],
+      "big": true,
+      "qr": {
+        "data": "https://cynocor.com.lk/contact.html",
+        "label": "Scan to contact Cynocor"
+      }
+    },
+    "play_expo_tournaments": {
+      "for": "48c9b8c739",
+      "title": "Play Expo 2026 tournaments",
+      "lists": [
+        {
+          "title": "Team titles",
+          "items": [
+            "VALORANT",
+            "Dota 2",
+            "League of Legends",
+            "CS2",
+            "COD 4",
+            "Free Fire",
+            "Mobile Legends",
+            "PUBG Mobile",
+            "COD Mobile",
+            "Honor of Kings"
+          ]
+        },
+        {
+          "title": "On-site solo titles",
+          "items": [
+            "FC 27",
+            "F1 25/26 Simulator",
+            "Assetto Corsa",
+            "Clash Royale",
+            "Mortal Kombat 1",
+            "Tekken 8",
+            "Street Fighter 6",
+            "eFootball",
+            "Beat Saber VR"
+          ]
+        }
+      ],
+      "ended": "2026-12-06",
+      "qr": {
+        "data": "https://ingame.gg/play-expo-2026",
+        "label": "Scan for the event page"
+      }
+    },
+    "play_expo_womens_kids": {
+      "for": "b16b395f4a",
+      "title": "Play Expo 2026: women and children",
+      "lists": [
+        {
+          "title": "Women's tournaments",
+          "items": [
+            "Free Fire",
+            "Mobile Legends",
+            "Mortal Kombat 1",
+            "PUBG Mobile",
+            "VALORANT",
+            "League of Legends"
+          ]
+        },
+        {
+          "title": "Children aged 12 and under",
+          "items": [
+            "Subway Surfers",
+            "Temple Run"
+          ]
+        }
+      ],
+      "ended": "2026-12-06",
+      "qr": {
+        "data": "https://ingame.gg/play-expo-2026",
+        "label": "Scan for the event page"
+      }
+    },
+    "play_expo_tickets_rules": {
+      "for": "027211f829",
+      "title": "Play Expo 2026: tickets and rules",
+      "rows": [
+        [
+          "Entry",
+          "An Expo ticket is needed to enter SLECC"
+        ],
+        [
+          "Registration",
+          "Free. Closed on 1 and 2 December"
+        ],
+        [
+          "Prize",
+          "Virtual gold medals towards the Best Clan Award. No cash prizes"
+        ],
+        [
+          "Who can play",
+          "Residents of Sri Lanka only"
+        ],
+        [
+          "SLESA rule",
+          "8 check-ins to stay Ranked, 5 to run"
+        ]
+      ],
+      "ended": "2026-12-06",
+      "qr": {
+        "data": "https://ingame.gg/play-expo-2026",
+        "label": "Scan for the event page"
+      }
+    },
+    "play_expo_support": {
+      "for": "148bd37a5f",
+      "title": "Play Expo 2026 support",
+      "rows": [
+        [
+          "Email",
+          "support@ingame.gg"
+        ],
+        [
+          "Phone",
+          "+94 76 404 7529"
+        ],
+        [
+          "Organiser",
+          "Gamer.LK, through InGame.gg"
+        ]
+      ],
+      "big": true,
+      "ended": "2026-12-06",
+      "qr": {
+        "data": "https://ingame.gg/play-expo-2026",
+        "label": "Scan for the event page"
+      }
+    },
+    "play_expo_overview": {
+      "for": "c58f7874cc",
+      "title": "Play Expo 2026",
+      "rows": [
+        [
+          "When",
+          "5 and 6 December 2026, 9 AM to midnight"
+        ],
+        [
+          "Where",
+          "Sri Lanka Exhibition and Convention Centre (SLECC), Colombo"
+        ],
+        [
+          "Players",
+          "Over 2,900 registered gamers"
+        ],
+        [
+          "Organiser",
+          "Gamer.LK, on InGame.gg"
+        ]
+      ],
+      "ended": "2026-12-06",
+      "qr": {
+        "data": "https://ingame.gg/play-expo-2026",
+        "label": "Scan for the event page"
+      }
+    }
+  }
+}

@@ -24,6 +24,7 @@ import os
 import platform
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -32,11 +33,15 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
 from cyno import window as cyno_window
+from cyno.files import save_json
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 PATH = DATA / "kiosk.json"
+OPEN_WINDOWS = DATA / "open_windows.json"
 PROFILE = DATA / "kiosk_profile"
 
 MAX_TRIES = 5  # wrong PINs before the pad locks
@@ -70,10 +75,23 @@ class _NativeHost:
         self._seq = 0
         self._win_seq: dict[str, int] = {"chest": 0, "face": 0}
         self._screens: list[dict[str, Any]] = []
+        self._wanted: dict[str, dict[str, Any]] = {}  # windows that should be up, and how they were opened
+        self._crashes: list[float] = []
         self._windows: dict[str, dict[str, Any]] = {
             "chest": {"open": False, "kiosk": False, "screen": None},
             "face": {"open": False, "kiosk": False, "screen": None},
         }
+
+    def _save_wanted(self) -> None:
+        """Remember the open windows on disk, so a server that crashed can bring them back."""
+        try:
+            if self._wanted:
+                DATA.mkdir(parents=True, exist_ok=True)
+                save_json(OPEN_WINDOWS, self._wanted)
+            else:
+                OPEN_WINDOWS.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
@@ -114,16 +132,35 @@ class _NativeHost:
                                 }
                             else:
                                 self._windows[wid] = {"open": False, "kiosk": False, "screen": None}
+                                self._wanted.pop(wid, None)  # closed on purpose
+                                self._save_wanted()
         except Exception:
             pass
         finally:
             proc.wait()
+            revive: dict[str, dict[str, Any]] = {}
             with self._lock:
-                if proc is self._proc:
+                if proc is self._proc:   # nobody asked it to stop
+                    revive = dict(self._wanted)
                     for wid in self._windows:
                         self._windows[wid] = {"open": False, "kiosk": False, "screen": None}
                     self._proc = None
                     self._ready.clear()
+            if revive:
+                self._revive(revive)
+
+    def _revive(self, windows: dict[str, dict[str, Any]]) -> None:
+        """The window program died. Without this, visitors would be looking at the desktop."""
+        now = time.monotonic()
+        self._crashes = [t for t in self._crashes if now - t < 600] + [now]
+        wait = min(1.5 ** len(self._crashes), 60.0)  # quick at first, patient if it keeps happening
+        logger.error(f"Display windows stopped unexpectedly ({len(self._crashes)} in 10 min). Reopening in {wait:.0f}s")
+        time.sleep(wait)
+        for win_id, how in windows.items():
+            with self._lock:
+                if self._wanted.get(win_id) != how:
+                    continue  # closed or opened differently meanwhile
+            self.open_window(win_id, **how)
 
     def ensure_started(self) -> bool:
         with self._lock:
@@ -180,6 +217,8 @@ class _NativeHost:
             self._seq += 1
             seq = self._seq
             self._win_seq[win_id] = seq
+            self._wanted[win_id] = {"url": url, "kiosk": bool(kiosk), "fullscreen": bool(fullscreen), "screen": screen}
+            self._save_wanted()
         ok = self.send({
             "cmd": "open",
             "id": win_id,
@@ -194,11 +233,17 @@ class _NativeHost:
                 if win_id in self._windows and self._win_seq.get(win_id) == seq:
                     self._windows[win_id]["open"] = True
                     self._windows[win_id]["kiosk"] = bool(kiosk)
+        else:
+            with self._lock:
+                self._wanted.pop(win_id, None)
+                self._save_wanted()
         return ok
 
     def close_window(self, win_id: str) -> None:
         with self._lock:
             running = self._running()
+            self._wanted.pop(win_id, None)
+            self._save_wanted()
             self._seq += 1
             seq = self._seq
             self._win_seq[win_id] = seq
@@ -226,6 +271,8 @@ class _NativeHost:
         with self._lock:
             proc = self._proc
             self._proc = None
+            self._wanted.clear()
+            self._save_wanted()
             for wid in self._windows:
                 self._windows[wid] = {"open": False, "kiosk": False, "screen": None}
             self._ready.clear()
@@ -248,6 +295,27 @@ class _NativeHost:
 
 
 _host = _NativeHost()
+
+
+def restore_windows(port: int, after_crash: bool) -> None:
+    """At startup. After a crash, reopen the windows that were up; otherwise forget them."""
+    try:
+        windows = json.loads(OPEN_WINDOWS.read_text(encoding="utf-8"))
+        OPEN_WINDOWS.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        return
+    if not after_crash:
+        return
+    for _ in range(60):  # the pages need the server to be answering
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.5)
+    for win_id, how in windows.items():
+        if win_id in ("chest", "face") and not _host.windows_snapshot()[win_id]["open"]:
+            logger.info(f"Reopening the {win_id} window after a crash")
+            _host.open_window(win_id, **how)
 
 
 def _read() -> dict:
@@ -274,7 +342,7 @@ def set_pin(pin: str):
     data = _read()
     data.update(salt=salt, pin_hash=_hash(pin, salt))
     DATA.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data, private=True)
 
 
 def publish_token():
@@ -282,7 +350,7 @@ def publish_token():
     data = _read()
     data["token"] = TOKEN
     DATA.mkdir(parents=True, exist_ok=True)
-    PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_json(PATH, data, private=True)
 
 
 def read_token() -> str:

@@ -31,6 +31,7 @@
     #stage { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; transition: opacity 1s cubic-bezier(0.4, 0, 0.2, 1) 0.55s; }
     #brain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
     body.brain-idle #stage { opacity: 0; transition: opacity 0.7s ease; }
+    body.quiet #stage, body.quiet #brain { opacity: 0; transition: opacity 0.45s ease; }
     .hidden { display: none !important; }
     /* Plain background: used when 3D is switched off in Cyno Control, or the browser has none.
        Two soft lights in the face colour that drift slowly; costs almost nothing to draw. */
@@ -120,48 +121,56 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: rise-in 0.45s var(--spring) both; }
     /* A tapped card on the home screen takes the greeting's place; the buttons stay. */
     body.tapped .home .line, body.tapped .home .sub { display: none; }
-    body.tapped .card-main { padding-right: 34px; }  /* room for the close button */
 
-    /* Info card: glass floating in the scene between the top bar and the words, leaning a
-       few degrees. Its parts sit at different depths, so a finger moving nearby shifts them. */
+    /* The space for an info card, between the top bar and the words. cards.js / cards.css draw the card. */
     .card-wrap { position: fixed; left: 0; right: 0; top: var(--card-top, 90px); bottom: var(--card-bottom, 250px); z-index: 2; display: none;
-      align-items: center; justify-content: center; padding: 0 40px; perspective: 1400px; pointer-events: none; }
+      align-items: center; justify-content: center; padding: 0 40px; pointer-events: none; }
     .card-wrap.show { display: flex; }
-    .card { position: relative; pointer-events: auto; width: min(900px, 100%); max-height: 100%; display: flex; flex-direction: column; padding: 24px 28px; border-radius: 30px;
-      background: rgba(var(--panel-rgb), 0.52); border: 1px solid var(--glass-edge);
-      backdrop-filter: blur(34px) saturate(160%); -webkit-backdrop-filter: blur(34px) saturate(160%);
-      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-      transform: rotateX(var(--rx, 3deg)) rotateY(var(--ry, -5deg)); transition: transform 0.5s var(--ease); transform-style: preserve-3d; }
-    /* Sheen: a soft highlight that slides across the glass as the card leans. */
-    .card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-      background: radial-gradient(60% 80% at var(--gx, 30%) var(--gy, 0%), rgba(255, 255, 255, 0.11), transparent 60%); }
-    .card-wrap.enter .card { animation: card-in 0.7s var(--spring) both; }
-    .card-wrap.leave .card { animation: card-out 0.26s var(--ease) both; }
-    .card-wrap.enter .card-text > *, .card-wrap.enter .qr, .card-wrap.enter .media { animation: rise-in 0.6s var(--spring) both; }
-    .card-wrap.enter .card-text p { animation-delay: 0.07s; }
-    .card-wrap.enter .qr { animation-delay: 0.16s; }
-    .card-wrap.enter .media { animation-delay: 0.22s; }
-    .card-main { display: flex; gap: 24px; align-items: center; transform: translateZ(22px); }
-    .card-text { flex: 1; min-width: 0; text-align: left; }
-    .card h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
-    .card p { font-size: clamp(16px, 1.7vw, 20px); font-weight: 300; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
-    .qr { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; transform: translateZ(26px); }
-    .qr img { width: clamp(96px, 13vh, 132px); height: clamp(96px, 13vh, 132px); border-radius: 18px; padding: 8px; background: #fff; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4); }
-    .qr span { font-size: 12px; color: var(--muted); }
-    .media { flex: 1 1 26vh; min-height: 90px; max-height: 34vh; margin-top: 18px; border-radius: 20px; overflow: hidden; background: rgba(255, 255, 255, 0.04); transform: translateZ(10px); }
-    .media img { width: 100%; height: 100%; display: block; object-fit: cover; }
-    .media.whole img { object-fit: contain; padding: 12px; }
-    .card-close { position: absolute; top: 14px; right: 14px; z-index: 1; width: 36px; height: 36px; border-radius: 50%; font-size: 18px; line-height: 1; color: var(--muted); transform: translateZ(30px); }
-
     @keyframes rise-in { from { opacity: 0; transform: translateY(14px); filter: blur(6px); } }
     @keyframes pop { from { opacity: 0; transform: scale(0.6); } }
-    @keyframes card-in { from { opacity: 0; transform: translateY(40px) rotateX(18deg) rotateY(-16deg) scale(0.92); filter: blur(12px); } }
-    @keyframes card-out { to { opacity: 0; transform: translateY(-12px) scale(0.97); filter: blur(10px); } }
+    /* What Cynobot is doing, readable from where a visitor stands. */
+    .doing { display: inline-flex; align-items: center; gap: 14px; font-size: clamp(20px, 2.2vw, 30px); font-weight: 500; text-shadow: 0 0 22px var(--bg), 0 0 8px var(--bg); }
+    .doing i { width: 0.62em; height: 0.62em; border-radius: 50%; background: #ffcc4d; }
+    .doing.listening i { background: #34d399; animation: wake-pulse 1.6s ease-in-out infinite; }
+    .doing.speaking i { background: var(--accent); }
+    .doing.thinking i, .doing.connecting i { background: transparent; border: 0.13em solid #ffcc4d; border-right-color: transparent; animation: turn 0.9s linear infinite; }
+    @keyframes turn { to { transform: rotate(1turn); } }
+    /* The old answer steps aside while the next one is on its way; the question stays. */
+    body.thinking .talk .line { display: none; }
+    body.thinking .you span { font-size: clamp(20px, 2.3vw, 30px); color: var(--text); white-space: normal; border-radius: 26px; }
+    body.no-brain .talk-btn { opacity: 0.4; pointer-events: none; animation: none; }
+    #btnEnd { color: var(--text); }
+
+    /* On the robot the screen is tall and people stand back from it: bigger words and buttons. */
+    @media (orientation: portrait) and (min-width: 600px) {
+      .line { font-size: clamp(36px, 5.6vw, 76px); }
+      .talk .line.long { font-size: clamp(28px, 4.1vw, 54px); }
+      body.rich .talk .line { font-size: clamp(27px, 3.7vw, 48px); }
+      body.rich .talk .line.long { font-size: clamp(23px, 3.1vw, 40px); }
+      .sub { font-size: clamp(22px, 2.9vw, 36px); max-width: 24em; }
+      .doing, body.thinking .you span { font-size: clamp(26px, 3.7vw, 46px); }
+      .you span { font-size: clamp(20px, 2.5vw, 32px); padding: 12px 26px; }
+      .home, .talk { gap: 26px; }
+      .brand { font-size: 17px; }
+      .pill { height: 44px; padding: 0 20px; font-size: clamp(17px, 2.1vw, 24px); }
+      .dot { width: 9px; height: 9px; }
+      .talk-btn { height: 100px; padding: 0 58px; gap: 18px; font-size: clamp(28px, 3.7vw, 44px); }
+      .talk-btn svg { width: 34px; height: 34px; }
+      .chips { gap: 18px; max-width: 760px; }
+      .chip { height: 80px; min-width: 230px; justify-content: center; padding: 0 32px; font-size: clamp(22px, 2.9vw, 32px); }
+      .chip svg { width: 28px; height: 28px; }
+      .end { height: 72px; padding: 0 38px; font-size: clamp(20px, 2.5vw, 28px); }
+      .bottom { min-height: 72px; }
+      .toast { top: 96px; font-size: clamp(20px, 2.5vw, 30px); max-width: 88vw; padding: 18px 30px 18px 24px; border-radius: 34px; }
+      .toast svg { width: 30px; height: 30px; }
+    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
   </style>
-  <link rel="stylesheet" href="games2.css?v=6" />
+  <link rel="stylesheet" href="cards.css?v=1" />
+  <link rel="stylesheet" href="games2.css?v=7" />
+  <link rel="stylesheet" href="play.css?v=1" />
   <link rel="stylesheet" href="run3d/run3d.css?v=1" />
   <!-- Cyno Run (run3d/) is made of modules. This tells them where three.js is; nothing loads until the game is opened. -->
   <script type="importmap">{ "imports": { "three": "./run3d/vendor/three.module.js", "three/addons/": "./run3d/vendor/addons/" } }</script>
@@ -193,7 +202,8 @@
 
     <!-- Conversation: Cynobot's words, and what it heard -->
     <section class="talk hidden" id="talk">
-      <div class="line" id="caption"></div>
+      <div class="doing" id="doing" role="status"><i></i><span></span></div>
+      <div class="line" id="caption" aria-live="polite"></div>
       <div class="you" id="you"></div>
     </section>
 
@@ -204,23 +214,17 @@
   </div>
 
   <div class="card-wrap" id="cardWrap">
-    <div class="card" id="card">
-      <button class="glass card-close hidden" id="cardClose" aria-label="Close">×</button>
-      <div class="card-main">
-        <div class="card-text"><h2 id="cardTitle"></h2><p id="cardBody"></p></div>
-        <div class="qr hidden" id="cardQr"><img id="cardQrImg" alt="QR code" /><span id="cardQrLabel">Scan with your phone</span></div>
-      </div>
-      <div class="media hidden" id="cardMedia"><img id="cardImg" alt="" /></div>
-    </div>
+    <article class="card" id="card"></article>
   </div>
 
-  <div class="toast" id="toast"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5 M12 16.5h.01 M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0"/></svg><span id="toastText"></span></div>
+  <div class="toast" id="toast" role="alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5 M12 16.5h.01 M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0"/></svg><span id="toastText"></span></div>
   <audio id="botAudio" autoplay></audio>
   <div class="games hidden" id="games"></div>
 
   <script src="particles.js?v=17"></script>
   <script src="brain.js?v=5"></script>
   <script src="devices.js?v=1"></script>
+  <script src="cards.js?v=1"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     // The particle scene. Without 3D (no WebGL, or the graphics driver gave up) the page
@@ -236,7 +240,17 @@
     if (brain) document.body.classList.add('brain-idle');  // hide the particles from the first frame
     let gameOn = false, brainIdle = false, settleTimer = 0;
     // The particles stop drawing while the brain has the screen, during Cyno Run, or when switched off.
-    function refreshStagePause() { if (stage) stage.pause(sceneSetting === 'off' || gameOn || (brainIdle && document.body.dataset.brainSettled === '1')); }
+    // A card or a game is up: nothing moves behind its words. The scene fades out, then stops drawing until it closes.
+    let sceneQuiet = false, quietTimer = 0;
+    function quietScene(on) {
+      if (on === document.body.classList.contains('quiet')) return;
+      document.body.classList.toggle('quiet', on);
+      clearTimeout(quietTimer);
+      if (on) quietTimer = setTimeout(() => { sceneQuiet = true; refreshStagePause(); }, 500);
+      else { sceneQuiet = false; refreshStagePause(); }
+    }
+    const syncQuiet = () => quietScene(document.body.classList.contains('rich') || document.body.classList.contains('games-open'));
+    function refreshStagePause() { if (stage) stage.pause(sceneSetting === 'off' || gameOn || sceneQuiet || (brainIdle && document.body.dataset.brainSettled === '1')); }
     function setBrainIdle(on) {
       const want = Boolean(on && brain && sceneSetting !== 'off');
       if (want === brainIdle) return;
@@ -330,8 +344,9 @@
       if (s.games) return $('btnGames').click();
       try {
         const r = await fetch('/api/card/' + encodeURIComponent(s.fact));
-        if (r.ok) showCard(await r.json(), true);
-      } catch (e) {}
+        if (!r.ok) throw new Error(`card ${r.status}`);
+        showCard(await r.json(), true);
+      } catch (e) { toast('I can’t open that right now. Please ask a staff member.'); }
     }));
 
     // The Games shortcut follows the Games switch in Cyno Control.
@@ -341,19 +356,8 @@
     syncGamesChip();
 
     // ---- Card: floats in the scene; swaps only when the fact actually changes ----
-    const cardKey = (c) => (c ? [c.title, c.image || '', c.link || ''].join('|') : '');
-    let shownKey = '', swap = 0, tapped = false, tapTimer = null, topicUntil = 0;
-    const TOPIC_MS = 1700;
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    function loadImage(img, src) {
-      return new Promise((resolve) => {
-        if (!src) return resolve();
-        const done = () => resolve();
-        img.onload = done; img.onerror = done; img.src = src;
-        if (img.complete) resolve();
-        setTimeout(done, 800);  // never hold the card back for a slow picture
-      });
-    }
+    const cardKey = (c) => (c ? [c.title, c.body].join('|') : '');
+    let shownKey = '', swap = 0, tapped = false, tapTimer = null;
     async function showCard(card, fromTap = false) {
       const key = cardKey(card);
       if (key === shownKey) return;
@@ -369,52 +373,33 @@
       tapped = Boolean(card && fromTap);
       document.body.classList.toggle('tapped', tapped);
       document.body.classList.toggle('rich', Boolean(card));  // smaller words while a card is up
+      syncQuiet();
       syncScene();
       placeCard();
       if (!card) return;
-      // Topic moment: the particles first trace the topic's drawing (a pin for a place, a cap
-      // for degrees...), then melt into the wave as the card arrives.
-      if (card.icon && stage && !reducedMotion) {
-        topicUntil = Date.now() + TOPIC_MS;
-        stage.setTopic(card.icon);
-        await new Promise((r) => setTimeout(r, TOPIC_MS));
-        if (my !== swap) return;
-        syncScene();
-      }
-      $('cardTitle').textContent = card.title;
-      $('cardBody').textContent = card.body;
-      $('cardClose').classList.toggle('hidden', !fromTap);
-      $('cardQr').classList.toggle('hidden', !card.link);
-      $('cardQrLabel').textContent = (card.link || '').startsWith('mailto:') ? 'Scan to email us' : 'Scan with your phone';
-      $('cardMedia').classList.toggle('hidden', !card.image);
-      await Promise.all([
-        loadImage($('cardImg'), card.image || ''),
-        loadImage($('cardQrImg'), card.link ? '/api/qr?data=' + encodeURIComponent(card.link) : ''),
-      ]);
-      if (my !== swap) return;
-      if (card.image) {
-        const ratio = $('cardImg').naturalWidth / ($('cardImg').naturalHeight || 1);
-        $('cardMedia').classList.toggle('whole', !(ratio > 1.2 && ratio < 2.6));  // logos are shown whole
-      }
+      CynoCards.useLens(sceneSetting !== 'light' && sceneSetting !== 'off' && Boolean(stage) && stage.stats().quality >= 2);  // the bent rim costs a little drawing
+      CynoCards.draw($('card'), card, { close: fromTap ? () => showCard(null) : null, online: isOnline() });
       void wrap.offsetWidth;
       wrap.classList.add('show', 'enter');
-      if (fromTap) tapTimer = setTimeout(() => showCard(null), 25000);  // a tapped card puts itself away
+      CynoCards.fit($('card'));
+      if (fromTap) keepCard();
     }
-    $('cardClose').addEventListener('click', () => showCard(null));
-    // The card leans a little toward the visitor's finger.
-    window.addEventListener('pointermove', (e) => {
-      const x = e.clientX / window.innerWidth - 0.5, y = e.clientY / window.innerHeight - 0.5;
-      const c = $('card').style;
-      c.setProperty('--ry', `${-5 + x * 8}deg`); c.setProperty('--rx', `${3 - y * 6}deg`);
-      c.setProperty('--gx', `${30 + x * 60}%`); c.setProperty('--gy', `${y * 60}%`);
-      $('games').style.setProperty('--gx', x.toFixed(3)); $('games').style.setProperty('--gy', y.toFixed(3));  // game tiles lean too
-    });
+    // A card nobody is touching puts itself away. Touching it starts the time again.
+    function keepCard(ms = 30000) { clearTimeout(tapTimer); tapTimer = setTimeout(() => showCard(null), ms); }
+    $('cardWrap').addEventListener('pointerdown', () => { if (tapped) keepCard(); });
+    /* The conversation ended with a card up. Someone may be about to scan it, so leave it on the home screen a while. */
+    function leaveCardUp() {
+      tapped = true;
+      document.body.classList.add('tapped');
+      CynoCards.closable($('card'), () => showCard(null));
+      keepCard();
+    }
+    const isOnline = () => navigator.onLine !== false && state.internet_online !== false;
 
     // ---- What the particles show ----
     function syncScene() {
       const live = (state.voice_status || 'OFFLINE') === 'LIVE';
       const gamesOpen = !$('games').classList.contains('hidden');
-      if (!gamesOpen && Date.now() < topicUntil) return;  // a topic drawing is on screen
       const scene = gamesOpen ? 'games'
         : live && state.expression === 'THINKING' ? 'think'
         : live && state.expression === 'SPEAKING' ? 'answer'
@@ -448,11 +433,13 @@
         wrap.setProperty('--card-top', `${top + 18}px`);
         wrap.setProperty('--card-bottom', `${window.innerHeight - bottom + 22}px`);
         frameStage();
+        CynoCards.fit($('card'));
       });
     }
     window.addEventListener('resize', placeCard);
     new MutationObserver(() => {
       document.body.classList.toggle('games-open', !$('games').classList.contains('hidden'));
+      syncQuiet();
       syncScene();
     }).observe($('games'), { attributes: true, attributeFilter: ['class'] });
 
@@ -483,7 +470,7 @@
     }, 50);
 
     // ---- State bus (shared with the face display) ----
-    let lastCaption = '', lastHeard = '', sessionOver = false;
+    let lastCaption = '', lastHeard = '', sessionOver = false, wasThinking = false, hadCard = null;
     function render(s) {
       const wonBefore = state.expression;
       const prevEnd = state.session_end;
@@ -508,7 +495,8 @@
         sayOffline(cant);
       }
       if (st === 'OFFLINE' && sawLive && pc) { sawLive = false; dropped(pc); }
-      const live = st !== 'OFFLINE';
+      const live = st !== 'OFFLINE', talking = st === 'LIVE';
+      if (talking) clearTimeout(connectTimer);
 
       // Sync wake-word standby preference and chosen microphone from server state.
       const wsCfg = s.wake_settings || {};
@@ -537,25 +525,35 @@
             : 'Tap to talk, or pick a topic.';
       $('mode').classList.add('hidden');
       updateNetStatus(s.internet_online);
+      CynoCards.online($('card'), isOnline());
       $('home').classList.toggle('hidden', live || wantVoice);
       $('talk').classList.toggle('hidden', !(live || wantVoice));
-      $('btnEnd').classList.toggle('hidden', !live);
+      $('btnEnd').classList.toggle('hidden', !live && !wantVoice);
+      $('btnEnd').textContent = talking ? 'End conversation' : 'Cancel';
+      const doing = !talking ? 'connecting' : s.expression === 'THINKING' ? 'thinking' : s.expression === 'SPEAKING' || s.expression === 'GREET' ? 'speaking' : 'listening';
+      if (doing !== $('doing').dataset.now) {
+        $('doing').dataset.now = doing; $('doing').className = `doing ${doing}`;
+        $('doing').lastElementChild.textContent = { connecting: 'Connecting…', thinking: 'Thinking…', speaking: 'Speaking', listening: 'Listening: go ahead' }[doing];
+      }
 
-      const text = live ? (s.last_spoken_text || '') : '';
+      const text = talking ? (s.last_spoken_text || '') : '';
       if (text !== lastCaption) {
         const cap = $('caption');
         if (!text.startsWith(lastCaption.slice(0, 12))) { cap.classList.remove('fresh'); void cap.offsetWidth; cap.classList.add('fresh'); }
-        cap.textContent = text || (st === 'CONNECTING' ? 'One moment…' : ''); lastCaption = text;
+        cap.textContent = text; lastCaption = text;
         cap.classList.toggle('long', text.length > 110);
         placeCard();  // the words grew or shrank: the card and the particles re-fit
       }
-      document.body.classList.toggle('thinking', live && s.expression === 'THINKING');
+      const thinking = talking && s.expression === 'THINKING';
+      if (document.body.classList.toggle('thinking', thinking) !== wasThinking) { wasThinking = thinking; placeCard(); }
       const heard = s.user_text ? `“${s.user_text}”` : '';
       if (heard !== lastHeard) {
         lastHeard = heard;
         $('you').innerHTML = heard ? '<span></span>' : '';
         if (heard) $('you').firstChild.textContent = heard;
       }
+      if (!s.card && hadCard && hadCard.view && (hadCard.view.qr || hadCard.view.places) && !live && shownKey === cardKey(hadCard)) leaveCardUp();
+      hadCard = s.card || null;
       if (s.card || !tapped) showCard(s.card || null);  // a conversation card replaces a tapped one
       if (s.expression === 'HAPPY' && wonBefore !== 'HAPPY' && stage) stage.burst();  // game win, greeting
       syncScene();
@@ -582,15 +580,30 @@
     window.addEventListener('offline', () => updateNetStatus(false));
     updateNetStatus(null);
 
-    let busWs = null;
+    let busWs = null, busWait = 500, lostTimer = null;
     function connectBus() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = busWs = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onopen = () => {
+        busWait = 500; clearTimeout(lostTimer); lostTimer = null;
+        if (document.body.classList.contains('no-brain')) { document.body.classList.remove('no-brain'); toast(''); }
+      };
       ws.onmessage = (ev) => { try { const msg = JSON.parse(ev.data); if (msg.state) render(msg.state); } catch (e) {} };
-      ws.onclose = () => setTimeout(connectBus, 2000);
+      ws.onclose = () => {
+        // A short gap is not worth a message. After 3 seconds, say so and stop offering to talk.
+        lostTimer = lostTimer || setTimeout(() => {
+          document.body.classList.add('no-brain');
+          if (wantVoice) { cancelVoice(); render({ ...state, voice_status: 'OFFLINE' }); }
+          $('status').className = 'pill connecting'; $('statusLabel').textContent = 'Reconnecting…';
+          $('homeSub').textContent = 'One moment, I’m waking up.';
+          toast('One moment, I’m waking up.', 0);
+        }, 3000);
+        setTimeout(connectBus, busWait); busWait = Math.min(busWait * 1.6, 4000);
+      };
     }
     connectBus();
     frameStage();
+    setTimeout(CynoCards.preload, 4000);
 
     // ---- Shared microphone + instant wake chime + standby /ws/wake listener ----
     async function ensureMic() {
@@ -760,12 +773,26 @@
         setTimeout(done, timeoutMs);
       });
     }
+    let attempt = 0, connectTimer = null;
+    const CONNECT_SECS = 15;
+    let pcId = '';
+    // Tell the server too: it can't see that a half-made link was given up.
+    const hangUp = (id) => { if (id) fetch('/api/hangup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pc_id: id }) }).catch(() => {}); };
+    function cancelVoice() { attempt++; clearTimeout(connectTimer); wantVoice = false; hangUp(pcId); stopWakeStandby(false); closeLink(); }
     async function startVoice(opts = {}) {
       toast('');
       showCard(null);
+      const mine = ++attempt, stale = () => mine !== attempt;   // true once cancelled or replaced
+      clearTimeout(connectTimer);
+      connectTimer = setTimeout(() => {
+        if (stale() || !wantVoice || state.voice_status === 'LIVE') return;
+        cancelVoice(); render(state);
+        toast('That took too long. Please tap to try again.');
+      }, CONNECT_SECS * 1000);
       if (!opts.keepWakeDuringHandshake) stopWakeStandby(false);
       try {
         const stream = await ensureMic();
+        if (stale()) return;
         pc = new RTCPeerConnection();
         // Pipecat expects transceiver 0 = audio, 1 = video (video stays unused).
         pc.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendrecv' });
@@ -778,20 +805,28 @@
           botMeter = meter(outStream);
         };
         const thisPc = pc;
-        pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(thisPc.connectionState)) dropped(thisPc); };
+        pc.onconnectionstatechange = () => {
+          if (thisPc === pc && thisPc.connectionState === 'connected') stopWakeStandby(false);
+          if (['failed', 'closed', 'disconnected'].includes(thisPc.connectionState)) dropped(thisPc);
+        };
         pc.oniceconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(thisPc.iceConnectionState)) dropped(thisPc); };
         await pc.setLocalDescription(await pc.createOffer());
         await waitForIce(pc);
+        if (stale()) return;
         const res = await fetch('/api/offer', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }),
         });
         const answer = await res.json();
+        if (stale()) return hangUp(answer.pc_id);
+        pcId = answer.pc_id || '';
         if (!res.ok || answer.error) throw new Error(answer.error || `Server error ${res.status}`);
         await pc.setRemoteDescription(answer);
-        // WebRTC is now carrying the mic cleanly — close standby /ws/wake without stopping micStream.
-        stopWakeStandby(false);
+        // The standby /ws/wake keeps collecting the visitor's words until the link really carries them.
+        if (thisPc.connectionState === 'connected') stopWakeStandby(false);
       } catch (err) {
+        if (stale()) return;
+        clearTimeout(connectTimer);
         console.warn('Voice link failed:', err);
         toast(explain(err));
         wantVoice = false;
@@ -802,6 +837,7 @@
     }
     function closeLink() {
       if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+      pcId = '';
       botMeter = null;
       if (wakeEnabled) {
         // Keep micStream warm and immediately resume standby wake-word listening.
@@ -826,7 +862,7 @@
       }
     }
     $('btnStart').addEventListener('click', () => { wantVoice = true; reconnectTries = 0; render(state); startVoice(); });
-    $('btnEnd').addEventListener('click', () => { wantVoice = false; closeLink(); render(state); });
+    $('btnEnd').addEventListener('click', () => { cancelVoice(); render(state); });
     // For the games add-on: start a conversation (Word Chain is played by voice).
     window.CynoChest = {
       startVoice: () => { if (!pc && !wantVoice) { wantVoice = true; reconnectTries = 0; render(state); startVoice(); } },
@@ -834,7 +870,7 @@
       gameRunning: (on) => { gameOn = Boolean(on); refreshStagePause(); },
     };
   </script>
-  <script src="games.js?v=7"></script>
+  <script src="games.js?v=8"></script>
   <script src="kiosk.js?v=2"></script>
 </body>
 </html>

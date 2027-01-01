@@ -242,15 +242,17 @@ class SemanticMemory:
                     )
                 )
 
-        # 2. Self-learned Q&A (data/learned_memory.db)
-        if include_learned:
+        # 2. Self-learned Q&A (data/learned_memory.db), waiting for staff to look at it. Never in strict
+        # mode: nobody has confirmed it. An approved one is a fact in knowledge.json now, and is found
+        # there, so editing or deleting that fact really changes what Cynobot says.
+        if include_learned and not confirmed_only:
             now = time.time()
             with self._connect() as conn:
                 rows = conn.execute(
                     """
                     SELECT id, canonical_question, answer, category, embedding, status, expires_at
                     FROM learned_qa
-                    WHERE status IN ('auto_learned', 'approved')
+                    WHERE status = 'auto_learned'
                       AND (expires_at IS NULL OR expires_at > ?)
                     """,
                     (now,),

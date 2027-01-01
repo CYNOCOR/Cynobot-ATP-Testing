@@ -31,6 +31,8 @@ from pathlib import Path
 import numpy as np
 from loguru import logger
 
+from cyno.files import save_json
+
 DATA = Path(__file__).resolve().parent.parent / "data"
 SETTINGS_PATH = DATA / "wake.json"
 
@@ -136,7 +138,7 @@ def save_settings(changes: dict) -> dict:
         if k in changes:
             cur[k] = changes[k]
     DATA.mkdir(parents=True, exist_ok=True)
-    SETTINGS_PATH.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
+    save_json(SETTINGS_PATH, cur)
     with _settings_lock:
         _settings_cache = None
         _settings_sig = None
@@ -346,6 +348,11 @@ class WakeHandoff:
             if self.voiced_bytes >= int(BYTES_PER_SEC * 0.20):
                 self.has_trailing_speech = True
 
+    def take_speech(self) -> bytes:
+        """Stop collecting. Returns what was said after the wake word, or b"" if nothing was."""
+        self.consumed = True
+        return bytes(self.pcm) if self.has_trailing_speech and len(self.pcm) >= BYTES_PER_SEC * 0.15 else b""
+
 
 _handoff_lock = threading.Lock()
 _pending_handoff: WakeHandoff | None = None
@@ -365,14 +372,17 @@ def create_handoff(phrase: str, trailing_text: str, initial_pcm: bytes, has_spee
 
 
 def claim_handoff(max_age_secs: float = 8.0) -> WakeHandoff | None:
-    """Called by run_voice_session when a WebRTC link connects right after a wake word."""
+    """Called by run_voice_session when a WebRTC link connects right after a wake word.
+
+    The standby microphone keeps adding to it until take_speech(), because the visitor may still
+    be talking while the link is being set up.
+    """
     global _pending_handoff
     with _handoff_lock:
         h = _pending_handoff
         _pending_handoff = None
         if h is None or (time.monotonic() - h.created_at) > max_age_secs:
             return None
-        h.consumed = True
         return h
 
 

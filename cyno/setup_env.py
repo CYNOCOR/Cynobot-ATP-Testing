@@ -5,6 +5,8 @@ import re
 import shutil
 from pathlib import Path
 
+from cyno.files import save_text
+
 ROOT = Path(__file__).resolve().parent.parent
 ENV = ROOT / ".env"
 
@@ -29,7 +31,7 @@ def main():
         text = re.sub(r"(?m)^GOOGLE_API_KEY=.*$", lambda _: line, text)
     else:
         text += f"\n{line}\n"
-    ENV.write_text(text, encoding="utf-8")
+    save_text(ENV, text, private=True)
     print("Saved to .env")
 
 

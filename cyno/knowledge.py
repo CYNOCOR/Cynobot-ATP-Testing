@@ -7,6 +7,9 @@ import json
 import re
 from pathlib import Path
 
+from cyno import cards
+from cyno.files import save_json
+
 KB_PATH = Path(__file__).resolve().parent.parent / "data" / "knowledge.json"
 MEDIA_DIR = KB_PATH.parent / "media"  # pictures shown on the chest card (served at /media/)
 
@@ -148,7 +151,7 @@ def _save(entries: list[dict]):
     global _kb_cache_sig
     data = json.loads(KB_PATH.read_text(encoding="utf-8"))
     data["entries"] = entries
-    KB_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_json(KB_PATH, data)
     _kb_cache_sig = None
     _kb_index_cache.clear()
 
@@ -220,10 +223,15 @@ def as_prompt(confirmed_only: bool = False) -> str:
 def _visual_note(entry: dict) -> str:
     """Tell the model what the chest shows with this fact, so it can say so instead of 'ask the front desk'."""
     parts = []
+    view = cards.view(entry)
+    if view.get("places"):
+        names = ", ".join(p["name"] for p in view["places"])
+        return f"a live Google map with buttons for {names}, and a QR code that opens directions in Google Maps"
     if entry.get("image") and (MEDIA_DIR / entry["image"]).is_file():
         parts.append("picture of " + Path(entry["image"]).stem.replace("-", " ").replace("_", " "))
-    if entry.get("link"):
-        parts.append(qr_purpose(entry["link"]))
+    link = (view.get("qr") or {}).get("data") or entry.get("link")
+    if link:
+        parts.append(qr_purpose(link))
     return ", ".join(parts)
 
 
@@ -234,6 +242,8 @@ def qr_purpose(link: str) -> str:
     """What scanning this QR code does, in words Cynobot can say (so it never calls an email QR 'directions')."""
     if link.startswith("mailto:"):
         return f"QR code to send an email to {link[7:].split('?')[0]}"
+    if link.startswith("tel:"):
+        return f"QR code to call {link[4:]}"
     if MAP_LINK.match(link):
         return "QR code that opens directions in Google Maps"
     domain = re.sub(r"^https?://(www\.)?", "", link).split("/")[0]
@@ -266,7 +276,8 @@ def icon_for(entry: dict) -> str:
 
 def card(entry: dict) -> dict:
     """What the chest display shows for a fact."""
-    out = {"title": entry["title"], "body": entry["answer"]}
+    view = cards.view(entry)
+    out = {"id": entry["id"], "title": view.pop("title", entry["title"]), "body": entry["answer"], "view": view}
     if icon_for(entry):
         out["icon"] = icon_for(entry)
     if entry.get("image") and (MEDIA_DIR / entry["image"]).is_file():

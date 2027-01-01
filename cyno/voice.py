@@ -519,13 +519,14 @@ class CrowdGateProcessor(FrameProcessor):
     GATE_HANGOVER_SECS = 0.45
     BOT_REVERB_SECS = 0.35
 
-    def __init__(self, llm: EnglishGeminiLive, observer: DisplayObserver, bus: StateBus, handoff_pcm: bytes = b""):
+    def __init__(self, llm: EnglishGeminiLive, observer: DisplayObserver, bus: StateBus, handoff_pcm: bytes = b"", hold_early: bool = True):
         super().__init__()
         self._llm = llm
         self._observer = observer
         self._bus = bus
         self._handoff_pcm = handoff_pcm
-        self._holding = bool(handoff_pcm)
+        # Gemini needs a moment to get ready. Anything said before that waits here instead of being lost.
+        self._holding = bool(handoff_pcm) or hold_early
         self._early_frames: list[InputAudioRawFrame] = []
         self._early_bytes = 0
         self._gate_open_until = 0.0
@@ -554,6 +555,13 @@ class CrowdGateProcessor(FrameProcessor):
         self._wc_speech = False
         self._wc_speech_secs = 0.0
         self._wc_silence_secs = 0.0
+
+    def set_handoff(self, pcm: bytes) -> bool:
+        """The visitor's words from the standby microphone. False if it is too late to put them first."""
+        if not self._holding:
+            return False
+        self._handoff_pcm = pcm
+        return True
 
     async def _flush_handoff(self, direction: FrameDirection):
         self._holding = False
@@ -770,7 +778,7 @@ class CrowdGateProcessor(FrameProcessor):
             if self._llm.ready_for_audio:
                 await self._flush_handoff(direction)
                 await self.push_frame(out_frame, direction)
-            else:
+            elif not self._observer.bot_speaking:   # never queue Cynobot's own greeting, heard through the room
                 if self._early_bytes < frame.sample_rate * frame.num_channels * 2 * 4:
                     self._early_frames.append(out_frame)
                     self._early_bytes += len(out_frame.audio)
@@ -800,7 +808,7 @@ def _make_noise_filter(enabled: bool):
         return None
 
 
-def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: str, key_index: int, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict):
+def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: str, key_index: int, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict, hold_early: bool = True):
     vad = (
         GeminiVADParams(
             start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
@@ -812,7 +820,7 @@ def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: 
         else None
     )
     settings = EnglishGeminiLive.Settings(
-        system_instruction=_facts_prompt(),
+        system_instruction=_facts_prompt() + assistant.today(),
         voice=os.getenv("GEMINI_VOICE", "Aoede"),
         context_window_compression=ContextWindowCompressionParams(enabled=True),
         temperature=assistant.temperature(),
@@ -827,11 +835,11 @@ def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: 
         inference_on_context_initialization=not suppress_init_reply,
     )
 
-    gate = CrowdGateProcessor(llm, observer, bus, handoff_pcm=handoff_pcm)
+    gate = CrowdGateProcessor(llm, observer, bus, handoff_pcm=handoff_pcm, hold_early=hold_early)
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
     pipeline = Pipeline([transport.input(), gate, user_aggregator, llm, transport.output(), assistant_aggregator])
-    return pipeline, context, llm
+    return pipeline, context, llm, gate
 
 
 async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, bus: StateBus, grace_secs: float = 5.0):
@@ -972,7 +980,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         asyncio.create_task(greeting.prepare())
 
     observer = DisplayObserver(bus)
-    pipeline, context, llm = _build_online(
+    pipeline, context, llm, gate = _build_online(
         transport,
         observer=observer,
         bus=bus,
@@ -981,6 +989,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         recorded_greeting=bool(recorded),
         handoff_pcm=handoff_pcm,
         wake_cfg=wake_cfg,
+        hold_early=not starting_wc,
     )
 
     worker = PipelineWorker(
@@ -1008,7 +1017,13 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
             await worker.queue_frames([LLMRunFrame()])
             return
 
-        if has_wake_question:
+        # The link is up, so the page's microphone takes over from here. Collect what the standby one
+        # heard while connecting: the rest of a question, or one that only began after a pause.
+        spoken = handoff.take_speech() if handoff else b""
+        if spoken and gate.set_handoff(spoken) and not has_wake_question:
+            logger.info(f"Visitor spoke while connecting ({len(spoken) / wake.BYTES_PER_SEC:.1f}s): answering instead of greeting")
+            llm._inference_on_context_initialization = False  # wait for the question, don't open with a greeting
+        if has_wake_question or spoken:
             shown = handoff.trailing_text if handoff and handoff.trailing_text else ""
             await bus.update(
                 voice_status="LIVE",

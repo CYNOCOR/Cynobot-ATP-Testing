@@ -2,7 +2,7 @@ name: CI Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, "dev/**", "feat/**"]
   pull_request:
     branches: [main]
 
@@ -24,7 +24,7 @@ jobs:
       - name: Compile Python modules
         run: |
           .venv/bin/python -m py_compile \
-            cyno/assistant.py cyno/bus.py cyno/devices.py cyno/display.py \
+            cyno/assistant.py cyno/bus.py cyno/cards.py cyno/files.py cyno/supervise.py cyno/devices.py cyno/display.py \
             cyno/games.py cyno/greeting.py cyno/keys.py cyno/kiosk.py \
             cyno/knowledge.py cyno/server.py cyno/setup_env.py cyno/stats.py cyno/sync.py \
             cyno/voice.py cyno/wake.py cyno/window.py cyno/wordchain.py \
@@ -83,7 +83,7 @@ jobs:
           assert "--autoplay-policy=no-user-gesture-required" in flags
           assert any(f.startswith("--js-flags=--max-old-space-size=") for f in flags)
 
-          client = TestClient(server.app)
+          client = TestClient(server.app, base_url="http://localhost")
           assert client.get("/api/state").status_code == 200
           assert client.get("/api/wake").status_code == 200
           assert client.get("/api/keys").status_code == 200
@@ -103,11 +103,15 @@ jobs:
           node --check cyno/web/chest/games.js
           node --check cyno/web/chest/runner.js
           node --check cyno/web/chest/devices.js
+          node --check cyno/web/chest/cards.js
+          node --check cyno/web/chest/puzzle.js
           for f in cyno/web/chest/run3d/*.js; do node --input-type=module --check < "$f"; done
           node tests/run3d_bot.mjs
           npm install --no-save --silent @electric-sql/pglite@0.6.4
           node tests/cloud_security.mjs
           PYTHONPATH=. .venv/bin/python tests/test_hybrid_brain.py
+          PYTHONPATH=. .venv/bin/python tests/test_recovery.py
+          PYTHONPATH=. .venv/bin/python tests/test_screens.py
           python3 - << 'EOF'
           import os, re, subprocess, tempfile
           for path in ("cyno/web/chest/index.html", "cyno/control/ui.html"):
