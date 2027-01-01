@@ -90,10 +90,12 @@ def _child_env() -> dict:
         env.pop(key, None)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"  # loguru prints non-ASCII; Windows consoles default to cp1252
-    # Cap native thread pools to physical cores (max 4) so Whisper/ONNX/NumPy never starve UI or hyperthreads.
+    # Cap native thread pools to physical cores (max 4) so Whisper/ONNX/NumPy never starve UI or hyperthreads,
+    # and stop OpenMP busy-spinning so laptops stay cool.
     phys = psutil.cpu_count(logical=False) or max(2, (os.cpu_count() or 4) // 2)
     threads = str(min(4, max(2, phys)))
     env.setdefault("OMP_NUM_THREADS", threads)
+    env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     env.setdefault("OPENBLAS_NUM_THREADS", threads)
     env.setdefault("MKL_NUM_THREADS", threads)
     env.setdefault("VECLIB_MAXIMUM_THREADS", threads)
@@ -103,6 +105,7 @@ def _child_env() -> dict:
     if sys.platform.startswith("linux"):
         # Prevents glibc multi-thread arena bloat on Debian 13 (saves ~200-500 MB RAM).
         env.setdefault("MALLOC_ARENA_MAX", "2")
+    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     return env
 
 
@@ -200,7 +203,9 @@ class Api:
     def _status(self):
         from cyno import keys as keys_mod, sync as sync_mod, wake as wake_mod
 
-        summary = self._get(f"{self._base()}/api/control-summary")
+        env = envfile.read()
+        port = int(env.get("PORT") or 7860)
+        summary = self._get(f"http://localhost:{port}/api/control-summary")
         state = summary.get("state") if summary else None
         stats = summary.get("stats") if summary else None
         wake_info = summary.get("wake") if summary else None
@@ -209,17 +214,17 @@ class Api:
         if sync_info is None:
             sync_info = sync_mod.get_status()
         if wake_info is None:
+            wcfg = wake_mod.load_settings()
             wake_info = {
-                "settings": wake_mod.load_settings(),
+                "settings": wcfg,
                 "ready": False,
                 "error": None,
-                "model": envfile.read().get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
-                "mic": {"rms": 0.0, "gate": wake_mod.load_settings()["mic_gate"], "passed": False, "source": "idle", "active": False},
+                "model": env.get("WAKE_WHISPER_MODEL") or SETTINGS["WAKE_WHISPER_MODEL"],
+                "mic": {"rms": 0.0, "gate": wcfg["mic_gate"], "passed": False, "source": "idle", "active": False},
             }
         if keys_info is None:
             keys_mod.reload_from_env()
             keys_info = keys_mod.status_snapshot()
-        env = envfile.read()
         mem = psutil.virtual_memory()
         return {
             "server": {
@@ -227,7 +232,7 @@ class Api:
                 "owned": self._owned_running(),
                 "starting": self._owned_running() and state is None,
                 "uptime_s": round(time.time() - self._started_at) if self._owned_running() and self._started_at else None,
-                "port": self._port(),
+                "port": port,
             },
             "state": state,
             "stats": stats,
@@ -319,14 +324,14 @@ class Api:
 
     def set_state(self, changes: dict):
         try:
-            httpx.post(f"{self._base()}/api/state", json=changes, timeout=2)
+            self._http.post(f"{self._base()}/api/state", json=changes, timeout=2)
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
     def simulate_outage(self, blocked: bool):
         try:
-            r = httpx.post(f"{self._base()}/api/debug/outage", json={"blocked": bool(blocked)}, timeout=3)
+            r = self._http.post(f"{self._base()}/api/debug/outage", json={"blocked": bool(blocked)}, timeout=3)
             if r.status_code == 404:
                 return {"ok": False, "error": "Turn on Debug tools in Settings and restart the server."}
             return {"ok": True}
@@ -343,7 +348,7 @@ class Api:
         from cyno import display
 
         try:
-            r = httpx.post(f"{self._base()}/api/face-frame", json=frame, timeout=1.5)
+            r = self._http.post(f"{self._base()}/api/face-frame", json=frame, timeout=1.5)
             if r.status_code == 200:
                 return {"ok": True, "live": True, "frame": r.json()}
         except Exception:
@@ -355,7 +360,7 @@ class Api:
     def _notify(self, path: str, body: dict | None = None):
         """Tell the running server about a change; fine if it is stopped (it reads the files on start)."""
         try:
-            return httpx.post(f"{self._base()}{path}", json=body or {}, timeout=1.5)
+            return self._http.post(f"{self._base()}{path}", json=body or {}, timeout=1.5)
         except Exception:
             return None
 
@@ -518,7 +523,7 @@ class Api:
         from cyno import kiosk
 
         try:
-            r = httpx.post(f"{self._base()}/api/kiosk/{action}", json={"token": kiosk.read_token()}, timeout=18)
+            r = self._http.post(f"{self._base()}/api/kiosk/{action}", json={"token": kiosk.read_token()}, timeout=18)
         except Exception:
             return {"ok": False, "error": "Start Cyno first."}
         if r.status_code != 200:
@@ -719,7 +724,7 @@ class Api:
         sync.mark_local_dirty(config_section="assistant")
         self._notify("/api/sync/poke")
         try:  # record the new greeting now, so the next visitor already hears it
-            httpx.post(f"{self._base()}/api/greeting/prepare", timeout=1.0)
+            self._http.post(f"{self._base()}/api/greeting/prepare", timeout=1.0)
         except Exception:
             pass  # server not running: it records the greeting when it starts
         return {"ok": True}
@@ -757,7 +762,7 @@ class Api:
         from cyno import sync, wake as wake_mod
 
         try:
-            r = httpx.post(f"{self._base()}/api/wake", json=changes, timeout=2.0)
+            r = self._http.post(f"{self._base()}/api/wake", json=changes, timeout=2.0)
             if r.status_code == 200:
                 sync.mark_local_dirty(config_section="wake")
                 self._notify("/api/sync/poke")
@@ -772,10 +777,13 @@ class Api:
 
     def get_logs(self, since: int = 0, include_debug: bool = False):
         with self._lock:
+            if since >= self._log_seq:
+                return {"last": self._log_seq, "lines": []}
             rows = [(i, l) for i, l in self._logs if i > since]
+            last = self._log_seq
         if not include_debug:
             rows = [(i, l) for i, l in rows if "| DEBUG" not in l]
-        return {"last": self._log_seq, "lines": [l for _, l in rows[-500:]]}
+        return {"last": last, "lines": [l for _, l in rows[-500:]]}
 
     def clear_logs(self):
         with self._lock:
@@ -819,7 +827,7 @@ class Api:
         backups = ",".join(key_list[1:]) if len(key_list) > 1 else ""
         envfile.write({"GOOGLE_API_KEY": primary, "GOOGLE_API_KEYS": backups})
         try:
-            r = httpx.post(f"{self._base()}/api/keys/reload", timeout=2.0)
+            r = self._http.post(f"{self._base()}/api/keys/reload", timeout=2.0)
             if r.status_code == 200:
                 return r.json()
         except Exception:
@@ -863,7 +871,7 @@ class Api:
 
     def reset_api_keys(self):
         try:
-            r = httpx.post(f"{self._base()}/api/keys/reset", timeout=2.0)
+            r = self._http.post(f"{self._base()}/api/keys/reset", timeout=2.0)
             if r.status_code == 200:
                 return {"ok": True, "pool": r.json()}
         except Exception:
@@ -882,7 +890,7 @@ class Api:
         envfile.write(updates)
         if api_key or clear_api_key:
             try:
-                httpx.post(f"{self._base()}/api/keys/reload", timeout=1.5)
+                self._http.post(f"{self._base()}/api/keys/reload", timeout=1.5)
             except Exception:
                 pass
         return {"ok": True, "restart_needed": self._owned_running() or bool(self._get(f"{self._base()}/api/state"))}

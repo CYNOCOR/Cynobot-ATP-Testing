@@ -1009,7 +1009,7 @@ $('btnKiosk').addEventListener('click', async () => {
   loadKiosk(false);
 });
 document.querySelector('[data-page="controls"]').addEventListener('click', () => loadKiosk(true));
-setInterval(() => { if ($('controls').classList.contains('active')) loadKiosk(false); }, 4000);
+setInterval(() => { if (!document.hidden && $('controls').classList.contains('active')) loadKiosk(false); }, 4000);
 // ---------- chest background ----------
 async function loadScene() {
   const r = await call('get_chest_scene'); if (!r) return;
@@ -1044,7 +1044,7 @@ $('swCalm').addEventListener('change', () => saveLife({ calm: $('swCalm').checke
 $('selSleep').addEventListener('change', () => saveLife({ sleep_after: Number($('selSleep').value) }, 'Saved'));
 $('selEyes').addEventListener('change', () => saveLife({ eyes: $('selEyes').value }, 'Eye style changed'));
 document.querySelector('[data-page="controls"]').addEventListener('click', loadLife);
-setInterval(() => { if ($('controls').classList.contains('active')) loadScene(); }, 5000);
+setInterval(() => { if (!document.hidden && $('controls').classList.contains('active')) loadScene(); }, 5000);
 // ---------- knowledge ----------
 let facts = [], editingId = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

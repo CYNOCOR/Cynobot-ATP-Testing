@@ -38,5 +38,15 @@ if (-not $ServerOnly) {
     } | Out-Null
 }
 
+$env:PYTHONUTF8 = "1"
+$env:PYTHONUNBUFFERED = "1"
+$Threads = [Math]::Min(4, [Math]::Max(2, [int]([Environment]::ProcessorCount / 2)))
+$env:OMP_NUM_THREADS = "$Threads"
+$env:OMP_WAIT_POLICY = "PASSIVE"
+$env:OPENBLAS_NUM_THREADS = "$Threads"
+$env:MKL_NUM_THREADS = "$Threads"
+$env:ORT_NUM_THREADS = "$Threads"
+$env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
+
 Write-Host "Starting Cyno on http://localhost:$Port  (close this window to stop)" -ForegroundColor Green
 & .\.venv\Scripts\python.exe -m cyno.server
