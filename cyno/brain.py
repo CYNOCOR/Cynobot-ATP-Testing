@@ -207,11 +207,6 @@ class HybridBrain:
         history: list[dict] | None,
     ) -> BrainReply | None:
         """Call Gemini Text API using cyno/keys.py failover pool and async-learn reusable facts."""
-        picked = keys.pick_key()
-        if picked is None:
-            return None
-        key_idx, api_key = picked
-
         system_prompt = self._build_system_prompt(matches, for_gemini=True)
         hist_text = ""
         if history:
@@ -221,7 +216,7 @@ class HybridBrain:
             hist_text = f"Recent conversation:\n{hist_text}\n\n"
         prompt = f"{hist_text}Visitor question: {query}"
 
-        def _invoke():
+        def _invoke(key_idx: int, api_key: str) -> str:
             from google import genai
             from google.genai import types
 
@@ -244,15 +239,20 @@ class HybridBrain:
                 )
             return resp.text or ""
 
-        try:
-            raw = await asyncio.to_thread(_invoke)
-        except Exception as e:
-            err = str(e).lower()
-            if "429" in err or "quota" in err or "resource_exhausted" in err:
-                keys.mark_quota_exhausted(key_idx, str(e))
-            elif "401" in err or "403" in err or "api_key_invalid" in err:
-                keys.mark_invalid(key_idx, str(e))
-            logger.warning(f"[Brain Tier 3] Gemini text call failed: {e}")
+        raw = None
+        for _ in range(max(1, keys.count())):   # a used-up key hands over to the next one
+            picked = keys.pick_key()
+            if picked is None:
+                return None
+            try:
+                raw = await asyncio.to_thread(_invoke, *picked)
+                break
+            except Exception as e:
+                logger.warning(f"[Brain Tier 3] Gemini text call failed: {e}")
+                kind = keys.classify_error(e)
+                if kind is None or not keys.mark_failed(picked[0], kind, str(e)):
+                    return None
+        if raw is None:
             return None
 
         parsed = _parse_gemini_json(raw)

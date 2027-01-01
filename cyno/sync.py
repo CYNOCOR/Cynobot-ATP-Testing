@@ -464,6 +464,9 @@ class CloudSyncWorker:
                 logger.info(f"[sync] Knowledge base updated from cloud ({len(entries)} facts, rev #{remote_rev})")
 
         if kb_only:
+            # Commands from the web admin (new API keys, kiosk unlock) work in this mode too.
+            if commands:
+                await self._execute_commands(client, commands)
             _write_sync_state(
                 robot_id=client.cfg["robot_id"],
                 revision=remote_rev,

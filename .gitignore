@@ -26,3 +26,4 @@ voice-training/dataset/
 voice-training/dataset_*/
 voice-training/masters_48k/
 voice-training/raw_wavs/
+node_modules/

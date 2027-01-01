@@ -258,6 +258,9 @@ def _preload_sync():
         logger.warning(f"Wake-word preload failed: {_ready_error}")
 
 
+PRELOAD_RETRY_SECS = 5
+
+
 def start_preload(bus=None):
     global _preload_task
 
@@ -271,6 +274,14 @@ def start_preload(bus=None):
         if bus is not None:
             await bus.update(wake_status="LOADING")
         await asyncio.to_thread(_preload_sync)
+        # The model may still be downloading or the disk busy at boot. Keep trying, less and less often.
+        wait = PRELOAD_RETRY_SECS
+        while not _ready and load_settings()["enabled"]:
+            if bus is not None:
+                await bus.update(wake_status="OFF")   # the screen offers "tap to talk" meanwhile
+            await asyncio.sleep(wait)
+            wait = min(wait * 3, 300)
+            await asyncio.to_thread(_preload_sync)
         if bus is not None:
             cfg = load_settings()
             if not cfg["enabled"]:

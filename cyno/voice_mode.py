@@ -144,15 +144,14 @@ def resolve_session_mode(gemini_available: bool) -> tuple[str, str]:
             return "hybrid", "offline_fallback_to_hybrid"
         return "gemini_live", "manual_gemini_live_offline"
 
+    # Hybrid without its voice model would listen and never answer. Use Gemini Live instead; if that
+    # is down too, run_voice_session tells the visitor why Cynobot can't talk.
+    if not local_tts.is_model_available():
+        logger.warning("Hybrid mode selected, but the local voice model is not installed -> using Gemini Live")
+        return "gemini_live", "auto_rescue_missing_tts" if gemini_available else "no_voice_available"
+
     # Desired == "hybrid": check auto-rescue conditions if Gemini Live is available.
     if cfg.get("auto_rescue_to_gemini_live", True) and gemini_available:
-        if not local_tts.is_model_available():
-            logger.warning(
-                "Hybrid mode selected, but Sri Lankan TTS model is not installed yet -> "
-                "auto-rescuing to Gemini Live"
-            )
-            return "gemini_live", "auto_rescue_missing_tts"
-
         vm = psutil.virtual_memory()
         free_gb = vm.available / (1024 ** 3)
         if free_gb < float(cfg["min_free_ram_gb"]):

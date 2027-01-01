@@ -847,6 +847,16 @@ async def _watch_gemini(llm: EnglishGeminiLive, runner: WorkerRunner, bus: State
             return
         if llm.is_connected:
             down_since = None
+            # When Wi-Fi drops, the socket can look open for 40 s. The server checks the internet
+            # every 10 s, so if that fails and two checks here agree, stop instead of going silent.
+            if bus.state.get("internet_online") is False and not await is_online(3.0):
+                await asyncio.sleep(1.5)
+                if not await is_online(3.0):
+                    logger.error("Internet connection lost mid-conversation, ending session")
+                    stats.reconnects += 1
+                    await bus.update(session_end="no_internet")
+                    await runner.cancel()
+                    return
             continue
         loop_time = asyncio.get_running_loop().time()
         down_since = down_since or loop_time
@@ -898,6 +908,17 @@ async def _watch_idle(observer: DisplayObserver, runner: WorkerRunner, bus: Stat
             return
 
 
+async def _refuse_session(connection: SmallWebRTCConnection, bus: StateBus, reason: str):
+    """Can't talk right now: say why on the chest screen, every time someone tries."""
+    logger.warning(f"Cannot start voice session ({reason})")
+    wake.clear_handoff()
+    # Clear the old reason first. The same reason twice in a row would not reach the screen.
+    await bus.update(voice_status="CONNECTING", session_end=None)
+    next_wake = "LISTENING" if (wake.load_settings()["enabled"] and wake.is_ready()) else "OFF"
+    await bus.update(voice_status="OFFLINE", voice_mode=None, session_end=reason, wake_status=next_wake)
+    await connection.disconnect()
+
+
 async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     global _active_worker, _active_llm
     from cyno import voice_mode
@@ -914,18 +935,11 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         return
 
     if picked is None:
-        reason = "quota_exhausted" if keys.has_any_key() else "no_key"
-        logger.warning(f"Cannot start voice session ({reason})")
-        wake.clear_handoff()
-        await bus.update(voice_status="OFFLINE", voice_mode=None, session_end=reason)
-        await connection.disconnect()
+        await _refuse_session(connection, bus, "quota_exhausted" if keys.has_any_key() else "no_key")
         return
 
     if not online:
-        logger.warning("Cannot start voice session (no_internet)")
-        wake.clear_handoff()
-        await bus.update(voice_status="OFFLINE", voice_mode=None, session_end="no_internet")
-        await connection.disconnect()
+        await _refuse_session(connection, bus, "no_internet")
         return
 
     key_idx, api_key = picked

@@ -292,6 +292,15 @@
       t.classList.remove('show'); void t.offsetWidth; t.classList.add('show', 'warn');
       if (ms) toastTimer = setTimeout(() => t.classList.remove('show'), ms);
     }
+    /* Say it aloud with a voice built into this computer, if it has one. Gemini's voice needs the internet. */
+    function sayOffline(text) {
+      try {
+        const voice = speechSynthesis.getVoices().find((v) => v.localService && /^en/i.test(v.lang));
+        if (!voice) return;
+        const u = new SpeechSynthesisUtterance(`${text} Please tap a topic, or ask a staff member.`);
+        u.voice = voice; speechSynthesis.cancel(); speechSynthesis.speak(u);
+      } catch (e) {}
+    }
     function explain(err) {
       const name = (err && err.name) || '', msg = String((err && err.message) || err || '');
       if (name === 'NotAllowedError' || name === 'SecurityError') return "I can't use the microphone. Please ask a staff member.";
@@ -474,7 +483,7 @@
     }, 50);
 
     // ---- State bus (shared with the face display) ----
-    let lastCaption = '', lastHeard = '';
+    let lastCaption = '', lastHeard = '', sessionOver = false;
     function render(s) {
       const wonBefore = state.expression;
       const prevEnd = state.session_end;
@@ -486,17 +495,17 @@
       const endedCleanly = s.session_end === 'idle' || s.session_end === 'single_turn';
       const noOnline = s.session_end === 'no_internet' || s.session_end === 'no_key' || s.session_end === 'quota_exhausted';
       const rotated = s.session_end === 'key_rotated';
-      if (st === 'OFFLINE' && (endedCleanly || noOnline)) wantVoice = false;
+      // The reason stays in the state after the session, so act on it once: an old one must not cancel a new tap.
+      if (s.session_end !== prevEnd) sessionOver = endedCleanly || noOnline;
+      if (st === 'OFFLINE' && sessionOver) { wantVoice = false; sessionOver = false; }
       if (rotated && s.session_end !== prevEnd) {
         reconnectTries = 0;
         toast('Switching to backup API key…', 3000);
       }
       if (noOnline && s.session_end !== prevEnd) {
-        toast(s.session_end === 'no_key'
-          ? 'Add a Gemini API key in Cyno Control to start talking.'
-          : s.session_end === 'quota_exhausted'
-            ? 'All Gemini API keys reached their quota. Add a backup key in Cyno Control.'
-            : 'I need an internet connection to talk right now.', 6000);
+        const cant = s.session_end === 'no_internet' ? 'I lost my internet connection, so I can’t talk right now.' : 'I can’t talk right now.';
+        toast(`${cant} Tap a topic, or ask a staff member.${s.session_end === 'no_key' ? ' (Staff: add a Gemini key in Cyno Control.)' : s.session_end === 'quota_exhausted' ? ' (Staff: every Gemini key is used up. Add one in Cyno Control.)' : ''}`, 9000);
+        sayOffline(cant);
       }
       if (st === 'OFFLINE' && sawLive && pc) { sawLive = false; dropped(pc); }
       const live = st !== 'OFFLINE';
@@ -786,6 +795,7 @@
         console.warn('Voice link failed:', err);
         toast(explain(err));
         wantVoice = false;
+        stopWakeStandby(false);  // it has already fired once; closeLink starts a fresh one
         closeLink();
         render(state);
       }

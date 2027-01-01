@@ -105,6 +105,9 @@ jobs:
           node --check cyno/web/chest/devices.js
           for f in cyno/web/chest/run3d/*.js; do node --input-type=module --check < "$f"; done
           node tests/run3d_bot.mjs
+          npm install --no-save --silent @electric-sql/pglite@0.6.4
+          node tests/cloud_security.mjs
+          PYTHONPATH=. .venv/bin/python tests/test_hybrid_brain.py
           python3 - << 'EOF'
           import os, re, subprocess, tempfile
           for path in ("cyno/web/chest/index.html", "cyno/control/ui.html"):
