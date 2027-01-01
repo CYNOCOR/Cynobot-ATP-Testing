@@ -103,6 +103,8 @@ jobs:
           node --check cyno/web/chest/games.js
           node --check cyno/web/chest/runner.js
           node --check cyno/web/chest/devices.js
+          for f in cyno/web/chest/run3d/*.js; do node --input-type=module --check < "$f"; done
+          node tests/run3d_bot.mjs
           python3 - << 'EOF'
           import os, re, subprocess, tempfile
           for path in ("cyno/web/chest/index.html", "cyno/control/ui.html"):

@@ -1,0 +1,17 @@
+All files in this folder come from Poly Haven (https://polyhaven.com) under CC0 1.0 (public domain).
+sky.hdr        qwantani_sunset_puresky
+rock_*.jpg     rock_boulder_dry
+concrete_*.jpg concrete_wall_008
+bark_*.jpg     palm_bark
+ballast_*.jpg  gray_rocks
+asphalt_*.jpg  asphalt_02
+paving_*.jpg   concrete_pavement
+sleeper_*.jpg  dirty_concrete
+plaster_*.jpg  worn_plaster_wall
+ground_*.jpg   leafy_grass
+rust_*.jpg     rust_coarse_01
+roof_*.jpg     corrugated_iron_02
+Resized and recompressed for the chest screen. Everything else in the scene is made in code.
+wolf.png       Cynocor logo (not CC0)
+wordmark.png   Cynocor wordmark (not CC0)
+flag.jpg       Flag of Sri Lanka, Wikimedia Commons, public domain

@@ -101,7 +101,7 @@ flowchart LR
 
 ### 5. Deterministic Word Chain & Interactive Chest Games (`cyno/wordchain.py`, `cyno/games.py`, `cyno/web/chest/games.js`)
 - **Zero-Hallucination Word Chain**: Server-side Python engine backed by a bundled 204k kid-safe English dictionary (`data/words_en.txt.gz`) and curated A–Z everyday bot word bank. Captures visitor moves locally via Silero VAD + `tiny.en`, validates starting letter, duplicates, and real English words, updates `state.wordchain`, and drives Gemini Live to speak the exact verified reply. Supports `"hint"`, `"repeat"`, `"stop"`, game switching, and mid-game campus questions.
-- **5 Touch Games**: Brain Riddles, Memory Match, Picture Puzzle, Find Your Degree quiz, and **Cyno Run** (`runner.js`, endless neon runner).
+- **5 Touch Games**: Brain Riddles, Memory Match, Picture Puzzle, Find Your Degree quiz, and **Cyno Run** (`run3d/`, a 3D run along Colombo's coast railway with hidden Sri Lanka, IIT and Cynocor secrets; `runner.js` is the flat fallback for screens without WebGL).
 - **Action Verifier & Live Chest UI Tracker**: `POST /api/chest-ui` acknowledges every `game_request` (with a 1.2 s retry watchdog), full-turn `games.voice_request()` handles split transcripts, and `games.bot_action()` + `SCREEN_PROMISE_RE` guarantee that whenever Cynobot says it opened/resumed/closed a game or showed a map/QR card, the chest screen executes it.
 
 ### 6. Dual Displays, Zero-Browser Wrapped Windows & Knowledge Base
@@ -146,7 +146,7 @@ cyno-brain/
 │   │   ├── install_icons.py    # Desktop shortcut & icon installer (macOS / Windows)
 │   │   └── assets/             # Cynocor icons & wordmarks
 │   └── web/
-│       ├── chest/              # Chest touchscreen UI (index.html, games.js, runner.js, brain.js, particles.js, devices.js, kiosk.js)
+│       ├── chest/              # Chest touchscreen UI (index.html, games.js, run3d/, runner.js, brain.js, particles.js, devices.js, kiosk.js)
 │       ├── face/               # Head display UI (index.html, expressions-test.html)
 │       └── shared/theme.css    # Unified Red / Blue neon theme shared by both screens
 ├── data/

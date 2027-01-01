@@ -134,6 +134,7 @@
       </button>`).join('')}</div>`;
     body.querySelectorAll('[data-game]').forEach((b) => (b.onclick = () => start(b.dataset.game)));
     startClock(false, false);
+    if (game('runner')) cynoRun().catch(() => {});  // ready by the time it is picked
   }
 
   function start(id) {
@@ -160,7 +161,7 @@
     runner: (s) => `${s} points`,
   };
 
-  async function finish(score, headline, note) {
+  async function finish(score, headline, note, more = '') {   // more: extra HTML made by the game itself
     const { id, level } = current;
     stopClock();
     let best = null, isBest = false;
@@ -176,14 +177,18 @@
       <div class="g-sub">${esc(headline)}</div>
       ${score != null ? `<div class="g-score">${esc(FORMAT[id](score))}</div>` : ''}
       ${isBest && score != null ? '<div class="g-badge">Best today</div>' : best != null ? `<div class="g-sub">Today's best: ${esc(FORMAT[id](best))}</div>` : ''}
-      ${note ? `<div class="g-sub">${esc(note)}</div>` : ''}
+      ${note ? `<div class="g-sub">${esc(note)}</div>` : ''}${more}
       <div class="g-row"><button class="g-btn primary" id="gAgain">Play again</button><button class="g-btn" id="gMore">More games</button><button class="g-btn" id="gDone">Done</button></div>`;
     $('gAgain').onclick = () => start(id);
     $('gMore').onclick = menu;
     $('gDone').onclick = close;
     if (score != null) react('HAPPY');
-    closeTimer = setTimeout(close, 20000);  // back to receptionist mode by itself
+    closeTimer = setTimeout(close, more ? 35000 : 20000);  // back to receptionist mode by itself
   }
+
+  // Cyno Run's code loads when the games menu opens, so the home screen stays light.
+  const cynoRun = () => Promise.all([import('./run3d/main.js'), import('./run3d/secrets.js')]);
+  const loadScript = (src) => new Promise((ok, no) => { const n = document.createElement('script'); n.src = src; n.onload = ok; n.onerror = no; document.body.appendChild(n); });
 
   const GAMES = {
     // ---------- Brain Riddles ----------
@@ -342,24 +347,47 @@
       });
     },
 
-    // ---------- Cyno Run (runner.js) ----------
+    // ---------- Cyno Run (run3d/) ----------
     runner() {
-      if (!window.CynoRunner) return menu();
-      levelPick('Cyno Run', 'Choose your level', [{ id: 'easy', label: 'Easy · 3 lives' }, { id: 'normal', label: 'Normal · 1 life' }], (level) => {
+      levelPick('Cyno Run', 'Choose your level', [{ id: 'easy', label: 'Easy · 3 lives' }, { id: 'normal', label: 'Normal · 1 life' }], async (level) => {
         const body = shell('Cyno Run', true);
         body.innerHTML = '<div class="g-run" id="gRun"></div>';
+        const here = current, showing = () => current === here && $('gBody') === body;
         const tell = (r) => `${r.metres} m and ${r.batteries} ${r.batteries === 1 ? 'battery' : 'batteries'}`;
-        const run = CynoRunner.start($('gRun'), {
+        let run = null, held = false, list = () => '';
+        const over = (r, headline) => finish(r.score, headline, tell(r), r.secrets ? list(r.secrets) : '');
+        activeCleanup = () => { if (run) run.stop(); };
+        here.onPause = () => { held = true; if (run) run.pause(); };
+        here.onResume = () => { held = false; if (run) run.resume(); };
+        here.onTimeUp = () => (run ? over(run.stop(), "Time's up!") : close());
+        startClock(false, false);  // the two minutes begin with the first step, not while it loads
+        const options = {
           level,
           sound: cfg.sound !== false,
+          onStart: () => { if (showing()) startClock(true, false); },
           onCrash: () => faceMoment('dizzy'),  // a life lost (Easy): the head screen sees stars
-          onOver: (r) => finish(r.score, 'Crashed!', tell(r)),
-        });
-        activeCleanup = () => run.stop();
-        current.onPause = () => run.pause();
-        current.onResume = () => run.resume();
-        current.onTimeUp = () => { const r = run.stop(); finish(r.score, "Time's up!", tell(r)); };
-        startClock(true, false);
+          onOver: (r) => { if (showing()) over(r, 'Crashed!'); },
+        };
+        // Screens that can't draw the 3D game get the simple flat one instead.
+        const simple = async () => {
+          if (!window.CynoRunner) await loadScript('runner.js?v=5');
+          if (!showing()) return;
+          if (run) run.stop();
+          $('gRun').className = 'g-run'; $('gRun').innerHTML = '';
+          run = CynoRunner.start($('gRun'), options);
+          if (held) run.pause();
+          startClock(true, false);
+        };
+        try {
+          const [game, finds] = await cynoRun();
+          if (!showing()) return;
+          list = finds.secretsHtml;
+          run = game.start($('gRun'), { ...options, onError: () => simple().catch(menu) });
+          if (held) run.pause();
+        } catch (e) {
+          console.warn('3D Cyno Run is not available, using the simple one:', e);
+          simple().catch(() => { if (showing()) menu(); });
+        }
       });
     },
 

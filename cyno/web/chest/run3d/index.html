@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Cyno Run on its own page, for testing: /chest/run3d/
+     ?level=normal  one life, faster      ?q=high|medium|low|lowest  fixes the picture quality -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Cyno Run</title>
+  <link rel="stylesheet" href="/shared/theme.css" />
+  <link rel="stylesheet" href="run3d.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #1a1512; }
+    #game { position: fixed; inset: 0; }
+    #end { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; color: #fff; font-family: var(--cy-font); background: rgba(20, 13, 9, .78); }
+    #end[hidden] { display: none; }
+    #score { font-size: clamp(84px, 20vmin, 190px); font-weight: 680; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+    #end > p { margin: 0; font-size: clamp(20px, 3.2vmin, 32px); }
+    #end .r3-secrets { margin: 26px 20px 0; width: auto; max-width: 960px; }
+    @media (max-height: 760px) { #end #score { font-size: 70px; } #end .r3-secrets { margin-top: 10px; } }
+    #end button { margin-top: 26px; font: inherit; font-size: clamp(24px, 4vmin, 40px); font-weight: 650; color: #14110f; background: #fff; border: 0; border-radius: 999px; padding: .62em 1.7em; min-height: 72px; cursor: pointer; }
+    #end button:focus-visible { outline: 4px solid #2f9bff; outline-offset: 4px; }
+  </style>
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="end" hidden><p>Points</p><b id="score"></b><p id="detail"></p><div id="secrets"></div><button id="again" type="button">Run again</button></div>
+  <script type="module">
+    import { start } from './main.js';
+    import { secretsHtml } from './secrets.js';
+    const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
+    let run = null;
+    function play() {
+      if (run) run.stop();
+      $('end').hidden = true;
+      run = window.run = start($('game'), {
+        level: q.get('level') || 'easy', quality: q.get('q'), seed: q.has('seed') ? Number(q.get('seed')) : undefined,
+        onOver(r) {
+          $('score').textContent = r.score;
+          $('detail').textContent = `${r.metres} m and ${r.batteries} ${r.batteries === 1 ? 'battery' : 'batteries'}`;
+          $('secrets').innerHTML = secretsHtml(r.secrets);
+          $('end').hidden = false;
+        },
+      });
+    }
+    $('again').onclick = play;
+    play();
+  </script>
+</body>
+</html>

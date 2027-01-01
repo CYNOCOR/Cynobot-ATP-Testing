@@ -162,6 +162,9 @@
     }
   </style>
   <link rel="stylesheet" href="games2.css?v=6" />
+  <link rel="stylesheet" href="run3d/run3d.css?v=1" />
+  <!-- Cyno Run (run3d/) is made of modules. This tells them where three.js is; nothing loads until the game is opened. -->
+  <script type="importmap">{ "imports": { "three": "./run3d/vendor/three.module.js", "three/addons/": "./run3d/vendor/addons/" } }</script>
 </head>
 <body>
   <canvas id="stage"></canvas>
@@ -821,9 +824,7 @@
       gameRunning: (on) => { gameOn = Boolean(on); refreshStagePause(); },
     };
   </script>
-  <script src="vendor/three.min.js?v=149"></script>
-  <script src="runner.js?v=5"></script>
-  <script src="games.js?v=6"></script>
+  <script src="games.js?v=7"></script>
   <script src="kiosk.js?v=2"></script>
 </body>
 </html>

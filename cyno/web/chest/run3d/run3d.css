@@ -1,0 +1,49 @@
+/* Cyno Run. Everything is scoped to .r3, the element the game is started in (.r3-secrets is the result list). */
+.r3 { position: relative; overflow: hidden; background: #1a1512; color: #fff; font-family: var(--cy-font, system-ui, sans-serif); user-select: none; -webkit-user-select: none; touch-action: none; container-type: size; }
+.r3 [hidden] { display: none !important; }
+.r3 canvas, .r3-hit, .r3-shade, .r3-pops { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.r3-shade { pointer-events: none; background: linear-gradient(rgba(20, 12, 8, .30), transparent 15%, transparent 74%, rgba(20, 12, 8, .34)); }
+.r3-pops { pointer-events: none; }
+
+.r3-hud { position: absolute; inset: 0; pointer-events: none; text-shadow: 0 1px 10px rgba(0, 0, 0, .45); font-variant-numeric: tabular-nums; }
+.r3-dist { position: absolute; top: clamp(14px, 2.4cqh, 34px); left: 0; right: 0; text-align: center; line-height: 1; }
+.r3-dist b { font-size: clamp(44px, 9.5cqmin, 104px); font-weight: 650; letter-spacing: -.03em; }
+.r3-dist span { font-size: clamp(18px, 3.4cqmin, 36px); font-weight: 500; margin-left: .25em; opacity: .85; }
+.r3-chip, .r3-lives { position: absolute; top: clamp(20px, 3.1cqh, 44px); display: flex; align-items: center; gap: 8px; }
+.r3-chip { left: clamp(18px, 4cqmin, 44px); font-size: clamp(24px, 4.4cqmin, 46px); }
+.r3-chip b { font-weight: 600; }
+.r3-chip svg { width: 1.15em; height: 1.15em; fill: #6dffa4; filter: drop-shadow(0 1px 6px rgba(0, 0, 0, .4)); }
+.r3-lives { right: clamp(18px, 4cqmin, 44px); min-height: clamp(28px, 5cqmin, 52px); }
+.r3-lives i { width: clamp(16px, 2.9cqmin, 30px); aspect-ratio: 1; border-radius: 50%; border: 3px solid #fff; background: #fff; box-shadow: 0 1px 8px rgba(0, 0, 0, .35); transition: background .3s, opacity .3s; }
+.r3-lives i.lost { background: transparent; opacity: .55; }
+
+.r3-start { position: absolute; left: 0; right: 0; bottom: clamp(26px, 5cqh, 80px); text-align: center; pointer-events: none; }
+.r3-start button { pointer-events: auto; font: inherit; font-size: clamp(26px, 4.6cqmin, 46px); font-weight: 650; color: #14110f; background: #fff; border: 0; border-radius: 999px; padding: .62em 1.7em; min-height: 72px; box-shadow: 0 10px 40px rgba(0, 0, 0, .35); cursor: pointer; }
+.r3-start button:active { transform: scale(.97); }
+.r3-start button:focus-visible { outline: 4px solid #2f9bff; outline-offset: 4px; }
+.r3-start p { display: flex; flex-wrap: wrap; justify-content: center; gap: .3em 1.6em; margin: 1.2em 20px 0; font-size: clamp(17px, 2.5cqmin, 26px); font-weight: 500; text-shadow: 0 1px 10px rgba(0, 0, 0, .7); }
+
+.r3-count { position: absolute; top: 24%; left: 0; right: 0; text-align: center; pointer-events: none; font-size: clamp(90px, 24cqmin, 230px); font-weight: 700; line-height: 1; letter-spacing: -.04em; text-shadow: 0 6px 50px rgba(0, 0, 0, .45); animation: r3-count .65s ease-out both; }
+@keyframes r3-count { from { transform: scale(1.25); opacity: 0; } 30% { transform: none; opacity: 1; } to { opacity: .85; } }
+.r3-pops div { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: clamp(22px, 4cqmin, 42px); font-weight: 650; text-shadow: 0 2px 12px rgba(0, 0, 0, .55); animation: r3-pop .7s ease-out both; }
+.r3-find { position: absolute; top: clamp(104px, 15cqh, 210px); left: 50%; width: min(86%, 620px); transform: translate(-50%, -14px); opacity: 0; pointer-events: none; text-align: center; padding: .9em 1.2em 1em; border-radius: 22px; background: rgba(18, 14, 12, .72); font-size: clamp(17px, 2.7cqmin, 28px); line-height: 1.3; transition: opacity .25s, transform .35s cubic-bezier(.2, .9, .3, 1.2); }
+.r3.waiting .r3-find { top: clamp(20px, 3.5cqh, 60px); }
+.r3-find.show { opacity: 1; transform: translate(-50%, 0); }
+.r3-find small { display: block; font-size: .78em; color: #ffc46b; }
+.r3-find b { display: block; font-size: 1.5em; font-weight: 680; letter-spacing: -.01em; }
+.r3-pops .hello { font-size: clamp(26px, 5cqmin, 52px); }
+.r3-pops .good { color: #8dffb8; } .r3-pops .warn { color: #ffc46b; }
+@keyframes r3-pop { from { opacity: 0; margin-top: 14px; } 25% { opacity: 1; } to { opacity: 0; margin-top: -46px; } }
+.r3-load { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #1a1512; font-size: 22px; }
+.r3-load i { width: 42px; height: 42px; border-radius: 50%; border: 4px solid rgba(255, 255, 255, .2); border-top-color: #fff; animation: r3-spin .9s linear infinite; }
+@keyframes r3-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .r3-count, .r3-pops div { animation-duration: .01s; } }
+
+.r3-secrets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 26px; width: min(100%, 960px); text-align: left; font-size: clamp(15px, 2.1vmin, 20px); line-height: 1.32; }
+.r3-secrets h3 { margin: 0 0 .5em; padding-bottom: .35em; font-size: 1.15em; font-weight: 650; border-bottom: 2px solid rgba(255, 255, 255, .3); }
+.r3-secrets p { margin: 0 0 .7em; font-size: 1em; opacity: .74; }
+.r3-secrets p.found { opacity: 1; }
+.r3-secrets b { display: block; font-size: 1.1em; font-weight: 650; }
+.r3-secrets p.found b { color: #ffc46b; }
+@media (max-width: 560px) { .r3-secrets { grid-template-columns: 1fr; } }
+@media (max-height: 760px) { .r3-secrets { font-size: 14px; } .r3-secrets p { margin-bottom: .35em; } }
