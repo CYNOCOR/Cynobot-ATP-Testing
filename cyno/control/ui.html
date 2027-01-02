@@ -201,6 +201,17 @@
   .meter-gate { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: 0.85; }
   .meter-note { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-3); }
 
+  /* Questions, events, rooms */
+  .badge { float: right; min-width: 20px; padding: 1px 6px; border-radius: 10px; text-align: center; font-size: 11px; font-weight: 600; color: #fff; background: var(--accent); }
+  .badge:empty { display: none; }
+  .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .table th, .table td { padding: 9px 10px; text-align: right; font-weight: 400; white-space: nowrap; }
+  .table th:first-child, .table td:first-child { padding-left: 16px; } .table th:last-child, .table td:last-child { padding-right: 16px; }
+  .table th { color: var(--ink-2); font-size: 12px; } .table th:first-child, .table td:first-child { text-align: left; }
+  .table tr + tr td, .table thead + tbody tr td { border-top: 1px solid var(--hair); }
+  .plan-edit { position: relative; border-radius: 10px; overflow: hidden; background: #fff; cursor: crosshair; touch-action: none; }
+  .plan-edit img { display: block; width: 100%; } .plan-edit svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .pair { display: flex; gap: 8px; } .pair > * { flex: 1; min-width: 0; }
   .toolbar { display: flex; align-items: center; gap: 16px; justify-content: space-between; padding: 0 0 8px; }
 
   /* Banner + toast */
@@ -277,6 +288,8 @@
     </div>
     <button class="nav-item active" data-page="overview">Overview</button>
     <button class="nav-item" data-page="knowledge">Knowledge</button>
+    <button class="nav-item" data-page="questions">Questions<span class="badge" id="qBadge"></span></button>
+    <button class="nav-item" data-page="campus">Events and rooms</button>
     <button class="nav-item" data-page="learned">Learned</button>
     <button class="nav-item" data-page="games">Games</button>
     <button class="nav-item" data-page="controls">Controls</button>
@@ -313,6 +326,11 @@
         <div class="card tile"><span class="tile-label">Server uptime</span><span class="tile-value" id="tUptime">—</span><span class="tile-note" id="tPort">Port 7860</span></div>
         <div class="card tile"><span class="tile-label">CPU</span><span class="tile-value" id="tCpu">—</span><span class="tile-note">This computer</span></div>
         <div class="card tile"><span class="tile-label">Memory</span><span class="tile-value" id="tMem">—</span><span class="tile-note" id="tMemNote"></span></div>
+      </div>
+
+      <div id="dailyBox" hidden>
+        <h2>Last 14 days</h2>
+        <div class="card group"><table class="table"><thead><tr><th>Day</th><th>Talks</th><th>Questions</th><th>Not known</th><th>Sinhala, Tamil</th><th>Ready in</th><th>Reply in</th><th>Slowest 10%</th></tr></thead><tbody id="dailyRows"></tbody></table></div>
       </div>
 
       <div>
@@ -396,6 +414,25 @@
           <div class="row search"><input class="field" id="fTry" placeholder="Where is the library?" /><button class="btn" id="btnTry">Check</button></div>
           <div id="tryResults"></div>
         </div>
+      </div>
+    </section>
+
+    <!-- ================= Questions ================= -->
+    <section class="page" id="questions">
+      <div><h1>Questions</h1><p class="lede">What visitors asked and Cyno didn't know. Answer one and it becomes a campus fact. Only the words are kept, on this computer, for 90 days.</p></div>
+      <div class="card group" id="questionList"></div>
+    </section>
+
+    <!-- ================= Events and rooms ================= -->
+    <section class="page" id="campus">
+      <div><h1>Events and rooms</h1><p class="lede">Cyno talks about these and shows them on the chest screen. They are kept on this robot.</p></div>
+      <div>
+        <div class="toolbar" style="padding:0 0 8px 16px"><h2 style="padding:0">Events</h2><button class="btn primary" id="btnAddEvent">Add event</button></div>
+        <div class="card group" id="eventList"></div>
+      </div>
+      <div>
+        <div class="toolbar" style="padding:0 0 8px 16px"><h2 style="padding:0">Rooms</h2><button class="btn primary" id="btnAddRoom">Add room</button></div>
+        <div class="card group" id="roomList"></div>
       </div>
     </section>
 
@@ -610,6 +647,14 @@
         <button class="btn" id="btnRevert">Revert</button>
         <button class="btn primary" id="btnSave">Save</button>
       </div>
+      <div>
+        <h2>Lobby recordings for the wake word</h2>
+        <div class="card group">
+          <div class="row"><div class="row-main"><div class="row-title">Record what the microphone hears</div><div class="row-sub">Saves clips of up to 3 seconds on this computer only, so the wake word can be tuned with real voices. The chest screen says it is recording, and it stops by itself. Clips are deleted after 14 days. Put up a notice, and ask IIT before you record visitors.</div></div><button class="btn" id="btnRecord">Record for 30 minutes</button></div>
+          <div class="row"><div class="row-main"><div class="row-sub" id="clipNote"></div><div class="row-sub" id="tuneResult" style="white-space:pre-line;color:var(--ink)"></div></div><button class="btn" id="btnTune">Find best settings</button><button class="btn" id="btnClearClips">Delete all</button></div>
+          <div id="clipList"></div>
+        </div>
+      </div>
     </section>
 
     <!-- ================= Activity ================= -->
@@ -667,6 +712,44 @@
     </div>
   </div>
 
+  <div class="scrim" id="eventScrim">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="eventHead">
+      <h3 id="eventHead">New event</h3>
+      <div class="stack">
+        <label for="eTitle">Name</label><input class="field" id="eTitle" placeholder="Open Day" />
+        <div class="pair"><div><label for="eStart">Starts</label><input class="field" id="eStart" type="datetime-local" style="width:100%" /></div>
+          <div><label for="eEnd">Ends</label><input class="field" id="eEnd" type="datetime-local" style="width:100%" /></div></div>
+        <span class="hint">It leaves the robot by itself when it ends.</span>
+        <label for="ePlace">Where</label><input class="field" id="ePlace" placeholder="Main Auditorium" />
+        <label for="eAbout">What visitors should know</label><textarea class="field" id="eAbout" placeholder="Meet the lecturers and see student projects. Entry is free."></textarea>
+        <label for="eLink">Link shown as a QR code</label><input class="field" id="eLink" placeholder="https://…" />
+      </div>
+      <div class="sheet-foot"><button class="btn" id="btnDeleteEvent">Delete</button><span class="spacer"></span><button class="btn" data-close="eventScrim">Cancel</button><button class="btn primary" id="btnSaveEvent">Save</button></div>
+    </div>
+  </div>
+
+  <div class="scrim" id="roomScrim">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="roomHead">
+      <h3 id="roomHead">New room</h3>
+      <div class="stack">
+        <label for="rName">Name</label><input class="field" id="rName" placeholder="Computer Lab 3" />
+        <div class="pair"><div><label for="rFloor">Floor</label><input class="field" id="rFloor" placeholder="3rd Floor" style="width:100%" /></div>
+          <div><label for="rBuilding">Building</label><input class="field" id="rBuilding" placeholder="Spencer Building" style="width:100%" /></div></div>
+        <label for="rSteps">How to get there from Cyno, one step on each line</label>
+        <textarea class="field" id="rSteps" placeholder="Take the lift to the 3rd floor&#10;Turn right&#10;It is the second door on your left"></textarea>
+        <label for="rWords">Other words visitors might use, separated by commas</label><input class="field" id="rWords" placeholder="lab 3, computer lab" />
+        <label for="rPlan">Floor plan</label>
+        <div style="display:flex;gap:8px"><select class="field" id="rPlan" style="flex:1"></select><button class="btn" id="btnAddPlan" type="button">Add plan…</button></div>
+        <div id="planBox" hidden>
+          <span class="hint">Click where Cyno stands, then each corner on the way, and last the room.</span>
+          <div class="plan-edit" id="planEdit" style="margin-top:8px"><img id="planImg" alt="Floor plan" /><svg id="planWay" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div>
+          <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="btnWayUndo" type="button">Undo last</button><button class="btn" id="btnWayClear" type="button">Start again</button></div>
+        </div>
+      </div>
+      <div class="sheet-foot"><button class="btn" id="btnDeleteRoom">Delete</button><span class="spacer"></span><button class="btn" data-close="roomScrim">Cancel</button><button class="btn primary" id="btnSaveRoom">Save</button></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -710,6 +793,10 @@ document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', 
   if (b.dataset.page === 'settings') loadSettings();
   if (b.dataset.page === 'knowledge') loadKnowledge();
   if (b.dataset.page === 'learned') loadLearned();
+  if (b.dataset.page === 'questions') loadQuestions();
+  if (b.dataset.page === 'campus') loadCampus();
+  if (b.dataset.page === 'settings') loadClips();
+  if (b.dataset.page === 'overview') loadDaily();
   if (b.dataset.page === 'overview') loadVoiceMode();
 }));
 
@@ -1019,7 +1106,7 @@ async function loadScene() {
   $('sceneSub').textContent = !r.running ? 'The moving particle scene on the new chest screen. Start Cyno to see how fast it runs.'
     : st.scene === 'none' ? 'This browser has no 3D, so the chest screen is using its plain background.'
     : st.fps != null && st.age_secs < 20 ? `Running at ${st.fps} frames a second with ${Number(st.particles).toLocaleString()} particles.` +
-        (slow ? ' This browser is drawing without the graphics chip, which is slow: choose Off.' : st.fps < 30 ? ' That is low: try Light or Off.' : st.fps < 45 ? ' Smooth enough; Light would be smoother.' : ' That is smooth.')
+        (slow ? ' This browser is drawing without the graphics chip, which is slow: choose Off.' : st.fps < 24 ? ' That is low: try Light or Off.' : st.fps < 45 ? ' Smooth enough; Light would be smoother.' : ' That is smooth.')
     : 'The moving particle scene on the new chest screen. Open that screen to see how fast it runs.';
 }
 $('selScene').addEventListener('change', async () => {
@@ -1103,7 +1190,7 @@ function openFact(f) {
   $('factScrim').classList.add('show');
   setTimeout(() => $('fFactTitle').focus(), 50);
 }
-function closeFact() { $('factScrim').classList.remove('show'); }
+function closeFact() { answering = null; $('factScrim').classList.remove('show'); }
 $('btnAddFact').addEventListener('click', () => openFact(null));
 $('btnAddPicture').addEventListener('click', async () => {
   const r = await call('add_picture');
@@ -1124,6 +1211,7 @@ $('btnSaveFact').addEventListener('click', async () => {
     image: $('fFactImage').value, link: $('fFactLink').value.trim(), icon: $('fFactIcon').value,
   });
   if (!r || r.ok === false) return;
+  if (answering != null) { await call('remove_question', answering); answering = null; loadQuestions(); }
   closeFact(); await loadKnowledge(); toast(editingId ? 'Fact updated' : 'Fact added');
 });
 // Two-step delete inside the sheet (native web views may block confirm() dialogs).
@@ -1482,11 +1570,137 @@ async function loadLearned() {
 
 $('btnRefreshLearned').addEventListener('click', loadLearned);
 
+// ---------- questions Cyno could not answer ----------
+let answering = null;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+async function loadQuestions() {
+  const r = await call('get_questions'); if (!r) return;
+  $('qBadge').textContent = r.questions.length || '';
+  $('questionList').innerHTML = r.questions.length ? r.questions.map(q => `
+    <div class="row" data-q="${q.id}"><div class="row-main"><div class="row-title">${esc(q.text)}</div><div class="row-sub">Asked ${q.count === 1 ? 'once' : plural(q.count, 'time', 'times')}, last on ${esc(q.last)}</div></div>
+      <button class="btn primary" data-do="answer">Answer</button><button class="btn" data-do="remove">Remove</button></div>`).join('')
+    : '<div class="empty">Nothing waiting. Questions Cyno can’t answer will show up here.</div>';
+}
+$('questionList').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-q]'), what = e.target.dataset.do; if (!row || !what) return;
+  const id = Number(row.dataset.q);
+  if (what === 'remove') { await call('remove_question', id); return loadQuestions(); }
+  await loadKnowledge();
+  openFact(null);
+  answering = id;
+  $('factTitleHead').textContent = 'Answer this question';
+  $('fFactTitle').value = row.querySelector('.row-title').textContent.replace(/[?.!\s]+$/, '');
+  $('fFactSource').value = 'Answered by the team in Cyno Control';
+  setTimeout(() => $('fFactAnswer').focus(), 80);
+});
+
+// ---------- the last days ----------
+async function loadDaily() {
+  const r = await call('get_daily'); if (!r) return;
+  const s = (v) => (v == null ? '—' : `${v.toFixed(v < 10 ? 2 : 0).replace(/0$/, '')} s`);
+  $('dailyBox').hidden = !r.days.length;
+  $('dailyRows').innerHTML = r.days.map(d => `<tr><td>${esc(new Date(d.day + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td>${d.sessions}</td><td>${d.questions}</td><td>${d.unanswered}</td><td>${d.other_language}</td><td>${s(d.ready_s)}</td><td>${s(d.reply_s)}</td><td>${s(d.reply_slow_s)}</td></tr>`).join('');
+}
+
+// ---------- events and rooms ----------
+let campus = { events: [], rooms: [], plans: [] }, editEvent = null, editRoom = null, way = [];
+async function loadCampus() {
+  const r = await call('get_campus'); if (!r) return;
+  campus = r;
+  const row = (kind, x, sub) => `<div class="row tap" data-${kind}="${esc(x.id)}"><div class="row-main"><div class="row-title">${esc(x.title || x.name)}</div><div class="row-sub">${esc(sub)}</div></div><span class="chevron">›</span></div>`;
+  $('eventList').innerHTML = r.events.map(e => row('event', e, e.when + (e.place ? `, ${e.place}` : ''))).join('') || '<div class="empty">No events. The Today button stays hidden on the chest screen.</div>';
+  $('roomList').innerHTML = r.rooms.map(x => row('room', x, [x.floor, x.building, x.way.length > 1 ? 'way drawn' : ''].filter(Boolean).join(', '))).join('') || '<div class="empty">No rooms yet. Add one so Cyno can show people the way.</div>';
+}
+const shut = (id) => $(id).classList.remove('show');
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => shut(b.dataset.close)));
+['eventScrim', 'roomScrim'].forEach(id => $(id).addEventListener('click', (e) => { if (e.target === $(id)) shut(id); }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { shut('eventScrim'); shut('roomScrim'); } });
+function armDelete(btn, fn) {
+  $(btn).addEventListener('click', async () => {
+    const b = $(btn);
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to delete'; return; }
+    await fn(); loadCampus();
+  });
+}
+function resetDelete(btn, on) { const b = $(btn); delete b.dataset.armed; b.textContent = 'Delete'; b.style.visibility = on ? 'visible' : 'hidden'; }
+function openEvent(e) {
+  editEvent = e; $('eventHead').textContent = e ? 'Edit event' : 'New event';
+  $('eTitle').value = e ? e.title : ''; $('eStart').value = e ? e.start : ''; $('eEnd').value = e ? e.end : '';
+  $('ePlace').value = e ? e.place : ''; $('eAbout').value = e ? e.about : ''; $('eLink').value = e ? e.link : '';
+  resetDelete('btnDeleteEvent', e); $('eventScrim').classList.add('show'); setTimeout(() => $('eTitle').focus(), 50);
+}
+$('btnAddEvent').addEventListener('click', () => openEvent(null));
+$('eStart').addEventListener('change', () => { if (!$('eEnd').value && $('eStart').value) $('eEnd').value = $('eStart').value.slice(0, 11) + '17:00'; });
+$('eventList').addEventListener('click', (e) => { const r = e.target.closest('[data-event]'); if (r) openEvent(campus.events.find(x => x.id === r.dataset.event)); });
+$('btnSaveEvent').addEventListener('click', async () => {
+  const r = await call('save_event', { id: editEvent && editEvent.id, title: $('eTitle').value, start: $('eStart').value, end: $('eEnd').value, place: $('ePlace').value, about: $('eAbout').value, link: $('eLink').value });
+  if (r && r.ok) { shut('eventScrim'); loadCampus(); toast('Event saved'); }
+});
+armDelete('btnDeleteEvent', async () => { await call('delete_event', editEvent.id); shut('eventScrim'); toast('Event deleted'); });
+
+function drawWay() {
+  const pts = way.map(([x, y]) => [x * 1000, y * 1000]), last = pts[pts.length - 1];
+  $('planWay').innerHTML = (pts.length > 1 ? `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#1769e0" stroke-width="5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : '')
+    + pts.map((p, i) => `<path d="M${p[0]} ${p[1]}h0" stroke="${i && p === last ? '#d3162f' : '#1769e0'}" stroke-width="${i === 0 || p === last ? 16 : 9}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('');
+}
+async function showPlan(name) {
+  $('planBox').hidden = !name; if (!name) return;
+  const r = await call('plan_picture', name); if (r) $('planImg').src = r.src;
+  drawWay();
+}
+function fillPlans(chosen) { $('rPlan').innerHTML = '<option value="">None</option>' + campus.plans.map(p => `<option${p === chosen ? ' selected' : ''}>${esc(p)}</option>`).join(''); }
+function openRoom(r) {
+  editRoom = r; $('roomHead').textContent = r ? 'Edit room' : 'New room';
+  $('rName').value = r ? r.name : ''; $('rFloor').value = r ? r.floor : ''; $('rBuilding').value = r ? r.building : '';
+  $('rSteps').value = r ? r.steps.join('\n') : ''; $('rWords').value = r ? r.keywords.join(', ') : '';
+  way = r ? r.way.map(p => p.slice()) : []; fillPlans(r ? r.plan : ''); showPlan(r ? r.plan : '');
+  resetDelete('btnDeleteRoom', r); $('roomScrim').classList.add('show'); setTimeout(() => $('rName').focus(), 50);
+}
+$('btnAddRoom').addEventListener('click', () => openRoom(null));
+$('roomList').addEventListener('click', (e) => { const r = e.target.closest('[data-room]'); if (r) openRoom(campus.rooms.find(x => x.id === r.dataset.room)); });
+$('rPlan').addEventListener('change', () => { way = []; showPlan($('rPlan').value); });
+$('btnAddPlan').addEventListener('click', async () => { const r = await call('add_plan'); if (r && r.ok) { campus.plans = r.plans; way = []; fillPlans(r.name); showPlan(r.name); } });
+$('planEdit').addEventListener('click', (e) => { const b = $('planEdit').getBoundingClientRect(); if (way.length < 30) way.push([(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]); drawWay(); });
+$('btnWayUndo').addEventListener('click', () => { way.pop(); drawWay(); });
+$('btnWayClear').addEventListener('click', () => { way = []; drawWay(); });
+$('btnSaveRoom').addEventListener('click', async () => {
+  const r = await call('save_room', { id: editRoom && editRoom.id, name: $('rName').value, floor: $('rFloor').value, building: $('rBuilding').value, steps: $('rSteps').value, keywords: $('rWords').value, plan: $('rPlan').value, way });
+  if (r && r.ok) { shut('roomScrim'); loadCampus(); toast('Room saved'); }
+});
+armDelete('btnDeleteRoom', async () => { await call('delete_room', editRoom.id); shut('roomScrim'); toast('Room deleted'); });
+
+// ---------- lobby recordings ----------
+let clipSound = null;
+async function loadClips() {
+  const r = await call('get_clips'); if (!r) return;
+  const left = r.until ? Math.max(0, Math.ceil((r.until - Date.now()) / 60000)) : 0;
+  $('btnRecord').textContent = left ? 'Stop' : 'Record for 30 minutes';
+  $('btnRecord').dataset.on = left ? '1' : '';
+  $('clipNote').textContent = (left ? `Recording for ${plural(left, 'more minute', 'more minutes')}. ` : '') + plural(r.clips.length, 'clip', 'clips') + ' saved. Listen and mark the ones that really say the wake word.';
+  $('btnTune').disabled = !r.clips.length || r.result === 'running'; $('btnClearClips').disabled = !r.clips.length;
+  $('tuneResult').textContent = r.result === 'running' ? 'Checking the recordings. This takes a few minutes.' : r.result || '';
+  $('clipList').innerHTML = r.clips.slice(0, 60).map(c => `<div class="row" data-clip="${esc(c.name)}"><button class="btn" data-do="play">Play</button><div class="row-main"><div class="row-sub">${esc(new Date(Number(c.name.replace(/\D/g, '')) * 100).toLocaleString('en-GB'))}</div></div>
+    <div class="seg"><button data-do="yes" class="${c.wake ? 'on' : ''}">Wake word</button><button data-do="no" class="${c.wake ? '' : 'on'}">Something else</button></div></div>`).join('');
+  clearTimeout(loadClips.t);
+  if ((left || r.result === 'running') && $('settings').classList.contains('active')) loadClips.t = setTimeout(loadClips, 5000);
+}
+$('btnRecord').addEventListener('click', async () => { await call('record_clips', $('btnRecord').dataset.on ? 0 : 30); loadClips(); });
+$('btnTune').addEventListener('click', async () => { await call('tune_wake'); loadClips(); });
+$('btnClearClips').addEventListener('click', async () => {
+  const b = $('btnClearClips'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to delete'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete all'; }, 4000); return; }
+  await call('delete_clips'); loadClips();
+});
+$('clipList').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-clip]'), what = e.target.dataset.do; if (!row || !what) return;
+  if (what === 'play') { const r = await call('play_clip', row.dataset.clip); if (clipSound) clipSound.pause(); if (r && r.src) { clipSound = new Audio(r.src); clipSound.play(); } return; }
+  await call('label_clip', row.dataset.clip, what === 'yes'); loadClips();
+});
+
 let booted = false;
 async function boot() {
   if (booted) return; booted = true;
   api = window.pywebview.api;
-  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife(); loadWake(); loadVoiceMode();
+  poll(); pollLogs(); loadFrame(); loadGames(); loadDevices(); loadKiosk(); loadScene(); loadLife(); loadWake(); loadVoiceMode(); loadDaily(); loadQuestions();
   const prefs = await call('get_prefs'); if (prefs) applyTheme(prefs.appearance);
 }
 window.addEventListener('pywebviewready', boot);

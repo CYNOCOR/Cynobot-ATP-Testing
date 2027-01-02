@@ -68,7 +68,6 @@
     let W = 0, H = 0, dpr = 1, frameCy = null, frameH = null;
     let net = build(opts.density || 'full'), density = opts.density || 'full';
     let P = net.nodes.map(() => ({ x: 0, y: 0, z: 0, k: 1 }));
-    let order = net.nodes.map((_, i) => i);
     let signals = [], queue = [], waves = [], nextSpont = 0, nextWave = 4;
     // idle: calm. think: Cynobot is connecting or working out an answer, so it fires faster and busier.
     let mode = 'idle';
@@ -83,10 +82,17 @@
     const themeWatch = new MutationObserver(colours);
     themeWatch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     const rgba = (rgb, a) => `rgba(${rgb}, ${clamp(a, 0, 1).toFixed(3)})`;
+    // One soft light, painted once per colour and then only stamped: far cheaper than a new gradient each time.
+    const light = document.createElement('canvas'); light.width = light.height = 64;
+    let lightOf = '';
     function glow(x, y, r, rgb, a) {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, rgba(rgb, a)); g.addColorStop(1, rgba(rgb, 0));
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+      if (lightOf !== rgb) {
+        const g = light.getContext('2d'), f = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        f.addColorStop(0, rgba(rgb, 1)); f.addColorStop(1, rgba(rgb, 0));
+        g.clearRect(0, 0, 64, 64); g.fillStyle = f; g.fillRect(0, 0, 64, 64); lightOf = rgb;
+      }
+      const was = ctx.globalAlpha; ctx.globalAlpha = was * clamp(a, 0, 1);
+      ctx.drawImage(light, x - r, y - r, r * 2, r * 2); ctx.globalAlpha = was;
     }
     function dot(x, y, r, col) { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fillStyle = col; ctx.fill(); }
     function resize() {
@@ -150,22 +156,31 @@
         dot(x, y, 1.8 * dpr * A.k, rgba(C.shine, e * e));
         return true;
       });
-      order.sort((a, b) => P[a].z - P[b].z);
-      for (const i of order) {
-        const p = P[i], since = t - net.nodes[i].fire, f = since >= 0 ? Math.exp(-since * 1.6) : 0, depth = clamp(0.55 + p.z * 1.4, 0.35, 1.2);
-        if (f > 0.04) glow(p.x, p.y, (10 + f * 18) * dpr * p.k, C.acc, 0.55 * f);
-        dot(p.x, p.y, (1.3 + f * 2.2) * dpr * p.k, f > 0.04 ? rgba(C.shine, 0.5 + f * 0.5) : rgba(C.grey, 0.45 * depth));
+      // Resting neurons: a few shades by depth, each shade drawn in one go. Firing ones are drawn on top.
+      const SHADES = 5, groups = Array.from({ length: SHADES }, () => new Path2D()), firing = [];
+      for (let i = 0; i < net.nodes.length; i++) {
+        const p = P[i], since = t - net.nodes[i].fire, f = since >= 0 ? Math.exp(-since * 1.6) : 0;
+        if (f > 0.04) { firing.push([p, f]); continue; }
+        const depth = clamp(0.55 + p.z * 1.4, 0.35, 1.2), r = 1.15 * dpr * p.k;   // squares this small look round
+        groups[Math.min(SHADES - 1, Math.floor((depth - 0.35) / 0.85 * SHADES))].rect(p.x - r, p.y - r, r * 2, r * 2);
+      }
+      groups.forEach((g, n) => { ctx.fillStyle = rgba(C.grey, 0.45 * (0.35 + (n + 0.5) / SHADES * 0.85)); ctx.fill(g); });
+      for (const [p, f] of firing) {
+        glow(p.x, p.y, (10 + f * 18) * dpr * p.k, C.acc, 0.55 * f);
+        dot(p.x, p.y, (1.3 + f * 2.2) * dpr * p.k, rgba(C.shine, 0.5 + f * 0.5));
       }
       ctx.globalAlpha = 1;
       if (vis <= 0 && target === 0) { running = false; ctx.clearRect(0, 0, W, H); }   // fully dissolved: stop drawing
     }
 
-    let raf = 0, running = false, shown = false, frames = 0, fps = 0, fpsAt = performance.now(), lastT = 0;
+    let raf = 0, running = false, shown = false, frames = 0, fps = 0, fpsAt = performance.now(), lastT = 0, drawnAt = 0;
     // vis: 0 = dissolved into mist, 1 = a whole brain. It eases toward the target over about 1.1 s.
     let vis = 0, target = 0;
     function loop(now) {
       if (!running) return;
-      if (!document.hidden) {
+      // It turns slowly: 30 drawings a second look the same as 60 for half the work. Full speed only while it gathers or dissolves.
+      if (!document.hidden && (now - drawnAt > 30 || (vis > 0 && vis < 1))) {
+        drawnAt = now;
         draw(now / 1000);
         frames++;
         if (now - fpsAt > 1000) { fps = Math.round((frames * 1000) / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -190,7 +205,6 @@
         if (!DENSITY[d] || d === density) return;
         density = d; net = build(d);
         P = net.nodes.map(() => ({ x: 0, y: 0, z: 0, k: 1 }));
-        order = net.nodes.map((_, i) => i);
         signals = []; queue = []; waves = [];
       },
       stats: () => ({ fps, neurons: net.nodes.length, shown }),

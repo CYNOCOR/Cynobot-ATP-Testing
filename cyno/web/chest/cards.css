@@ -121,3 +121,33 @@
 }
 @media (prefers-reduced-transparency: reduce) { .c-glass { background: rgb(var(--panel-rgb)); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 .c-warm { position: fixed; left: -3000px; top: 0; width: 800px; height: 600px; border: 0; visibility: hidden; }
+
+/* The way to a room: the plan on a white sheet, numbered steps beside the floor sign. */
+.c-plan { flex: 1 1 24em; min-height: 9em; margin: 0 var(--gap); padding: 0.9em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5em; border-radius: var(--tile); background: #fff; overflow: hidden; }
+.c-sheet { position: relative; min-height: 0; flex: 0 1 auto; display: flex; }
+.c-sheet img { display: block; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.c-sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.c-sheet .under { stroke: #fff; } .c-sheet .way { stroke: #1769e0; stroke-dasharray: 100; animation: c-walk 2.2s ease-in-out 0.5s both; }
+.c-sheet .here { fill: #fff; stroke: #1769e0; } .c-sheet .pin { fill: #d3162f; }
+@keyframes c-walk { from { stroke-dashoffset: 100; } }
+.c-key { flex: none; font-size: 1.02em; color: #4d4346; }
+.c-steps { list-style: none; counter-reset: s; }
+.c-steps li { counter-increment: s; display: flex; gap: 0.8em; padding: 0.5em 0; font-size: 1.36em; font-weight: 500; line-height: 1.3; border-top: 1px solid var(--line); }
+.c-steps li:first-child { border-top: 0; }
+.c-steps li::before { content: counter(s); flex: none; width: 1.55em; height: 1.55em; margin-top: -0.1em; display: grid; place-items: center; border-radius: 50%; font-size: 0.88em; font-weight: 600; background: rgba(255, 255, 255, 0.18); }
+.card:has(.c-plan) .c-sign > b { font-size: 4.4em; }
+.c-events { list-style: none; }
+.c-events li { position: relative; padding: 0.75em 7em 0.75em 0; border-top: 1px solid var(--line); }
+.c-events li:first-child { border-top: 0; }
+.c-events b { display: block; font-size: 1.5em; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+.c-events span { font-size: 1.2em; color: var(--soft); }
+.c-events i { position: absolute; right: 0; top: 1.1em; padding: 0.3em 0.9em; border-radius: 99em; font-style: normal; font-size: 1.05em; font-weight: 600; color: #062b17; background: #6ee7a8; }
+.c-rooms { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7em; max-height: 34em; overflow-y: auto; }
+.c-rooms button { padding: 0.9em 1.1em; border: 0; border-radius: 1.3em; text-align: left; font: inherit; color: #fff; background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); cursor: pointer; }
+.c-rooms button:active { background: rgba(255, 255, 255, 0.3); }
+.c-rooms b { display: block; font-size: 1.32em; font-weight: 600; line-height: 1.25; } .c-rooms span { font-size: 1.05em; color: var(--soft); }
+@media (orientation: landscape) {
+  .card:has(.c-plan) { display: grid; grid-template-columns: 52% 1fr; grid-template-rows: auto 1fr; }
+  .card:has(.c-plan) .c-head { grid-column: 1 / -1; }
+  .c-plan { margin: 0 0 var(--gap) var(--gap); }
+}

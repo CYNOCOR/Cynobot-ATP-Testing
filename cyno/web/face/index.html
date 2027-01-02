@@ -541,10 +541,11 @@
     // ---------- Step 3: the mouth follows Cynobot's voice ----------
     // The chest page measures the voice as it plays and sends it here (CYNO_LEVEL). If none
     // arrives (an older chest page, or the browser's own speech), a made-up rhythm is used.
-    let level = 0, target = 0, levelAt = 0, mouthOn = false, fakeTimer = 0;
+    let level = 0, target = 0, levelAt = 0, mouthOn = false, mouthSkip = false, fakeTimer = 0;
     function mouthFrame() {
       if (!mouthOn) return;
-      level += (target - level) * 0.45;
+      if ((mouthSkip = !mouthSkip)) { requestAnimationFrame(mouthFrame); return; }  // every other frame: the voice level comes 20 times a second
+      level += (target - level) * 0.7;
       mouth.style.width = `calc(${(62 + level * 34).toFixed(1)} * var(--u))`;
       mouth.style.height = `calc(${(12 + level * 52).toFixed(1)} * var(--u))`;
       visor.style.setProperty('--lv', level.toFixed(2));

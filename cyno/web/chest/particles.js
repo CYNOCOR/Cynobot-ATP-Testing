@@ -301,7 +301,7 @@
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const MORPH_MS = reduced ? 1 : 1500;
     let running = true, raf = 0, last = performance.now(), clock = 0;
-    let frames = 0, slowSince = 0, fps = 60, fpsAt = last, autoQuality = opts.autoQuality !== false;
+    let frames = 0, calmFrames = 0, slowSince = 0, fps = 60, fpsAt = last, autoQuality = opts.autoQuality !== false;
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);  // sharper than this costs speed for no visible gain
@@ -315,7 +315,10 @@
 
     function frame(now) {
       raf = requestAnimationFrame(frame);
-      const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
+      // The idle haze and the Light setting need only 30 drawings a second; talking and changing shape get them all.
+      const calm = mix >= 1 && (quality === 0 || state === 'idle');
+      if (calm && now - last < 30) return;
+      const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt; if (calm) calmFrames++;
       resize();
       const k = 1 - Math.pow(0.001, dt);  // frame-rate independent easing
       const target = STATES[state];
@@ -346,9 +349,11 @@
       // Frame rate watch: under 40 fps for two seconds drops one quality step.
       frames++;
       if (now - fpsAt >= 1000) {
+        const frames0 = frames;
         fps = Math.round((frames * 1000) / (now - fpsAt)); frames = 0; fpsAt = now;
         // Under 10 fps means the browser is throttling a hidden or background page, not a slow computer.
-        if (autoQuality && fps >= 10 && fps < 40 && quality > 0) { if (!slowSince) slowSince = now; else if (now - slowSince >= 2000) { setQuality(quality - 1); slowSince = 0; } }
+        const wanted = calmFrames > frames0 / 2 ? 20 : 40; calmFrames = 0;
+        if (autoQuality && fps >= 10 && fps < wanted && quality > 0) { if (!slowSince) slowSince = now; else if (now - slowSince >= 2000) { setQuality(quality - 1); slowSince = 0; } }
         else slowSince = 0;
       }
     }

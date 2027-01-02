@@ -1,6 +1,8 @@
 pipecat-ai[google,silero,webrtc,whisper,rnnoise]==1.15.0
 # Pipecat's Whisper module also requires mlx-whisper on Apple Silicon Macs (dev machines only)
 pipecat-ai[mlx-whisper]==1.15.0; sys_platform == "darwin" and platform_machine == "arm64"
+faster-whisper==1.2.1  # cyno/wake.py calls its model directly
+pillow
 fastapi
 uvicorn[standard]
 python-dotenv

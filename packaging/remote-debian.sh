@@ -42,7 +42,8 @@ case "$MODE" in
       --exclude 'data/kiosk.json' --exclude 'android' --exclude '.env' --exclude 'node_modules' \
       --exclude 'data/learned_memory.db*' --exclude 'data/sync_outbox.json' --exclude 'data/voice_mode.json' \
       --exclude 'data/usage.json' --exclude 'data/game_scores.json' --exclude 'data/greeting_cache' \
-      --exclude 'data/open_windows.json' --exclude 'data/voices' --exclude 'models' --exclude 'data/cyno-server.log' \
+      --exclude 'data/open_windows.json' --exclude 'data/questions.json' --exclude 'data/stats_daily.json' \
+      --exclude 'data/events.json' --exclude 'data/rooms.json' --exclude 'data/media/places' --exclude 'data/wake_clips' --exclude 'data/voices' --exclude 'models' --exclude 'data/cyno-server.log' \
       ./ "$TARGET:$REMOTE_DIR/"
     echo "Pushed. (.env is NOT copied: create it once on the laptop with:  nano ~/$REMOTE_DIR/.env )"
     echo "Then on the laptop:  cd ~/$REMOTE_DIR && bash setup-linux.sh   (first time)  or  bash update-linux.sh"

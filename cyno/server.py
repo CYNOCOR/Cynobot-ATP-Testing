@@ -11,6 +11,7 @@ Run:  .venv/bin/python -m cyno.server
 import asyncio
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -31,9 +32,9 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 
-from cyno import devices, display, games, greeting, keys, kiosk, knowledge, sync, wake
+from cyno import campus, devices, display, games, greeting, keys, kiosk, knowledge, sync, wake
 from cyno.bus import StateBus
-from cyno.voice import _make_noise_filter, run_voice_session
+from cyno.voice import _make_noise_filter, open_early, run_voice_session
 
 ROOT = Path(__file__).resolve().parent
 # The face page ships inside this project, so it is there on every computer the code is
@@ -58,6 +59,14 @@ _background: set[asyncio.Task] = set()  # keeps short jobs alive until they fini
 _hung_up: set[str] = set()  # voice links cancelled by the visitor
 
 
+def _later(coro):
+    """Run something in the background and keep hold of it until it is done."""
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
+
+
 async def _watch_internet():
     """Periodically check real internet connectivity and push changes to displays over StateBus."""
     from cyno.voice import is_online
@@ -80,10 +89,8 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(greeting.prepare())  # record the online greeting once
     net_task = asyncio.create_task(_watch_internet())
     kiosk.publish_token()  # lets Cyno Control open and close the locked chest screen
-    _background.add(warm := asyncio.create_task(asyncio.to_thread(_make_noise_filter, True)))  # first use takes ~2 s: do it now, not with a visitor waiting
-    warm.add_done_callback(_background.discard)
-    _background.add(windows := asyncio.create_task(asyncio.to_thread(kiosk.restore_windows, int(os.getenv("PORT", "7860")), os.getenv("CYNO_RESTARTED") == "1")))
-    windows.add_done_callback(_background.discard)
+    _later(asyncio.to_thread(_make_noise_filter, True))  # first use takes ~2 s: do it now, not with a visitor waiting
+    _later(asyncio.to_thread(kiosk.restore_windows, int(os.getenv("PORT", "7860")), os.getenv("CYNO_RESTARTED") == "1"))
     sync.start_worker(bus)  # background Supabase KB/config sync + remote telemetry & commands
     yield
     net_task.cancel()
@@ -158,7 +165,8 @@ async def ws_wake_endpoint(ws: WebSocket):
             if event:
                 from cyno.stats import stats
 
-                stats.wake_triggers += 1
+                stats.asked(by_wake=True)
+                _later(open_early())
                 await bus.update(
                     wake_status="TRIGGERED",
                     wake_last={"phrase": event["phrase"], "ts": event["ts"]},
@@ -169,6 +177,16 @@ async def ws_wake_endpoint(ws: WebSocket):
         pass
     except Exception as e:
         logger.debug(f"/ws/wake closed: {e}")
+
+
+@app.post("/api/wake/record")
+async def record_wake_clips(body: dict):
+    """From Cyno Control: save short clips for a while, to tune the wake word. The chest screen says so."""
+    if not kiosk.token_ok(body.get("token", "")):
+        return Response("Not allowed", status_code=403)
+    until = wake.record_clips(body.get("minutes", 0))
+    await bus.update(wake_recording=int(until * 1000) if wake.recording_until() else None)
+    return {"ok": True, "until": wake.recording_until()}
 
 
 @app.get("/api/wake")
@@ -217,6 +235,16 @@ async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks):
         background_tasks.add_task(session)
 
     return await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
+
+
+@app.post("/api/calling")
+async def calling():
+    """"Tap to talk" was pressed: get Gemini ready while the page sets up its voice link."""
+    from cyno.stats import stats
+
+    stats.asked(by_wake=False)
+    _later(open_early())
+    return {"ok": True}
 
 
 @app.post("/api/hangup")
@@ -332,8 +360,6 @@ async def set_chest_scene(body: dict):
 
 @app.get("/api/chest-stats")
 async def get_chest_stats():
-    import time
-
     stats = dict(display.chest_stats)
     if stats:
         stats["age_secs"] = int(time.time() - stats.pop("at", 0))
@@ -343,8 +369,6 @@ async def get_chest_stats():
 @app.post("/api/chest-stats")
 async def post_chest_stats(body: dict):
     """The chest page reports its own frame rate every few seconds."""
-    import time
-
     keep = {k: body[k] for k in ("fps", "particles", "quality", "renderer", "scene", "bench") if k in body}
     display.chest_stats.clear()
     display.chest_stats.update(keep, at=time.time())
@@ -357,6 +381,19 @@ def get_cards():
     from cyno import assistant
 
     return [knowledge.card(e) for e in knowledge._entries(assistant.load()["strict"])]
+
+
+@app.get("/api/campus")
+def get_campus():
+    """What the home screen offers right now: today's events and the rooms it can guide people to."""
+    return {"today": campus.today_card(), "rooms": campus.room_list()}
+
+
+@app.post("/api/campus/reload")
+async def reload_campus():
+    """Cyno Control saved an event or a room: the chest screen asks again."""
+    await bus.update(campus_rev=int(time.time() * 1000))
+    return {"ok": True}
 
 
 @app.get("/api/card/{fact_id}")
@@ -414,8 +451,6 @@ async def post_game_score(body: dict):
 @app.post("/api/games/reload")
 async def reload_games():
     """Cyno Control changed the game settings or pictures: tell the chest to re-read them."""
-    import time
-
     await bus.update(games_rev=int(time.time() * 1000))
     return {"ok": True}
 
@@ -498,8 +533,6 @@ async def set_devices(choice: dict):
 @app.post("/api/devices/scan")
 async def scan_devices():
     """Ask the chest page to look for devices again (it may ask for camera permission once)."""
-    import time
-
     await bus.update(device_scan=int(time.time() * 1000))
     return {"ok": True}
 
@@ -544,8 +577,7 @@ async def kiosk_unlock(body: dict):
             await asyncio.sleep(0.6)  # let the page show "Unlocked" first
             await asyncio.to_thread(kiosk.close)
 
-        _background.add(task := asyncio.create_task(unlock()))
-        task.add_done_callback(_background.discard)
+        _later(unlock())
     return result
 
 

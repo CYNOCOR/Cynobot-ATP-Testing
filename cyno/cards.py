@@ -60,6 +60,8 @@ def _from_fact(entry: dict) -> dict:
 
 def view(entry: dict) -> dict:
     """What to draw for this fact. Always works, with or without a layout."""
+    if isinstance(entry.get("view"), dict):  # events and rooms bring their own (cyno/campus.py)
+        return dict(entry["view"])
     saved = _load().get(entry["id"])
     if not saved or saved.get("for") != fingerprint(entry):
         return _from_fact(entry)

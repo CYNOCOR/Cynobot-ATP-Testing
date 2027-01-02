@@ -14,6 +14,12 @@ data/sync_state.json
 data/sync_outbox.json
 data/usage.json
 data/open_windows.json
+data/questions.json
+data/stats_daily.json
+data/events.json
+data/rooms.json
+data/media/places/
+data/wake_clips/
 cyno-control-error.log
 android/.gradle/
 android/build/

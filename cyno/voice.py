@@ -55,7 +55,7 @@ from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.workers.runner import WorkerRunner
 
-from cyno import assistant, games, greeting, keys, knowledge, wake, wordchain
+from cyno import assistant, early, games, greeting, keys, knowledge, questions, wake, wordchain
 from cyno.bus import DEFAULT_STATE, StateBus
 from cyno.stats import stats
 
@@ -207,6 +207,18 @@ def _load_custom_voice_config():
     )
 
 
+class _ReadyClient:
+    """Stands in for the Gemini client while a line that is already open is taken over."""
+
+    def __init__(self, line: early.EarlyLine, on_use):
+        self.aio = self.live = self
+        self._line, self._on_use = line, on_use
+
+    def connect(self, model, config):
+        self._on_use()
+        return early.use(self._line, config)
+
+
 class EnglishGeminiLive(GeminiLiveLLMService):
     """Gemini Live with Cyno fixes.
 
@@ -221,8 +233,9 @@ class EnglishGeminiLive(GeminiLiveLLMService):
         self._key_index = key_index
         self.key_failure_kind: str | None = None
         self.key_failure_rotated: bool = False
+        self.early_line: early.EarlyLine | None = None  # a connection opened before this conversation began
 
-    async def _connection_task_handler(self, config):
+    def _finish_config(self, config):
         from google.genai.types import AudioTranscriptionConfig
 
         codes = [c.strip() for c in os.getenv("CYNO_LANGUAGES", "en-US").split(",") if c.strip()]
@@ -232,6 +245,41 @@ class EnglishGeminiLive(GeminiLiveLLMService):
             config.speech_config.voice_config = custom_vc
             logger.info("Using custom ReplicatedVoiceConfig for Gemini Live")
         logger.info(f"Gemini input transcription languages: {codes}")
+        return config
+
+    async def planned_config(self):
+        """The exact setup this service would send to Gemini, without connecting."""
+        found = []
+
+        async def nothing():
+            pass
+
+        def capture(config):
+            found.append(config)
+            return nothing()
+
+        self._connection_task_handler = capture
+        self.create_task = lambda coro, name=None: coro.close()
+        try:
+            await self._connect()
+        finally:
+            del self._connection_task_handler, self.create_task
+        return self._finish_config(found[0])
+
+    async def _connection_task_handler(self, config):
+        config = self._finish_config(config)
+        line, self.early_line = self.early_line, None  # only for the first connection, never a reconnect
+        if line and not _gemini_blocked:
+            own = self._client
+            self._client = _ReadyClient(line, on_use=lambda: setattr(self, "_client", own))
+            try:
+                await self._run_connection(config)
+                return
+            except early.NotUsable as e:
+                logger.info(f"Opening a new Gemini line: {e}")
+        await self._run_connection(config)
+
+    async def _run_connection(self, config):
         if _gemini_blocked:
             raise ConnectionError("simulated outage: Gemini unreachable")
         _active_llms.add(self)
@@ -313,6 +361,10 @@ NOT_SURE = re.compile(r"\b(i'?m not sure|i don'?t know|i do not know|check with 
 CANT_HELP = re.compile(r"\b(i can'?t (help|talk|answer|discuss)|i'?d rather not|i'?m not able to|that'?s not something i|i can only help)", _I)
 
 
+# PERSONA tells Cynobot to say this to someone who speaks Sinhala or Tamil.
+OTHER_LANGUAGE = re.compile(r"\b(sinhala|tamil)\b.{0,60}\b(soon|yet|coming)\b", _I)
+
+
 def face_moment(text: str) -> str | None:
     text = " ".join(text.split())
     for pattern, name in ((GOODBYE, "wink"), (RUDE, "grumpy"), (SAD, "sad"), (THUMBS, "thumbs"),
@@ -346,6 +398,8 @@ class DisplayObserver(BaseObserver):
         self._turn_game_action: str | None = None  # game_request already dispatched on this turn
         self.bot_speaking = False
         self.last_bot_stopped_at = 0.0
+        self._told_language = False
+        self._noted = ""  # the last question kept for the team
         self.user_turns = 0
         self.completed_answers = 0
         self.last_activity = asyncio.get_running_loop().time()
@@ -382,6 +436,17 @@ class DisplayObserver(BaseObserver):
             stats.kb_lookups += 1
         self._card_id, self._card_score = entry["id"], score
         return knowledge.card(entry)
+
+    def _note_unanswered(self):
+        """Cynobot said it doesn't know: keep the question for the team (once per question)."""
+        if self.user_turns > 0 and OTHER_LANGUAGE.search(self._bot_text) and not self._told_language:
+            self._told_language = True
+            stats.other_language_asked()
+        asked = CYNOCOR_SOUNDALIKE.sub("Cynocor", self._user_text).strip()
+        if asked and asked != self._noted and questions.not_known(asked, self._bot_text):
+            self._noted = asked
+            stats.not_known()
+            asyncio.get_running_loop().run_in_executor(None, questions.add, asked)
 
     async def _maybe_dispatch_game(self, action_id: str):
         """Dispatch a game action once per turn (allowing 'menu' -> specific game upgrade)."""
@@ -478,6 +543,7 @@ class DisplayObserver(BaseObserver):
             self._new_bot_turn = True
             if self.user_turns > 0:
                 self.completed_answers += 1
+            self._note_unanswered()
             await self._bus.update(expression="IDLE")
 
         elif isinstance(frame, InterruptionFrame):
@@ -565,6 +631,7 @@ class CrowdGateProcessor(FrameProcessor):
 
     async def _flush_handoff(self, direction: FrameDirection):
         self._holding = False
+        stats.ready()
         pcm = self._handoff_pcm
         self._handoff_pcm = b""
         if pcm:
@@ -676,6 +743,8 @@ class CrowdGateProcessor(FrameProcessor):
                     initial_prompt=prompt,
                     condition_on_previous_text=False,
                     vad_filter=False,
+                    temperature=0,  # one try: unclear sound is asked again, not guessed at six times
+                    max_new_tokens=32,
                 )
                 return " ".join(s.text.strip() for s in segs if s.text.strip()).strip()
 
@@ -808,7 +877,7 @@ def _make_noise_filter(enabled: bool):
         return None
 
 
-def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: str, key_index: int, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict, hold_early: bool = True):
+def _make_llm(api_key: str, key_index: int, prompt: str, wake_cfg: dict, speak_first: bool) -> EnglishGeminiLive:
     vad = (
         GeminiVADParams(
             start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
@@ -820,20 +889,46 @@ def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: 
         else None
     )
     settings = EnglishGeminiLive.Settings(
-        system_instruction=_facts_prompt() + assistant.today(),
+        system_instruction=prompt,
         voice=os.getenv("GEMINI_VOICE", "Aoede"),
         context_window_compression=ContextWindowCompressionParams(enabled=True),
         temperature=assistant.temperature(),
         vad=vad,
     )
     settings.model = os.getenv("GEMINI_MODEL") or greeting.DEFAULT_MODEL
-    suppress_init_reply = recorded_greeting or bool(handoff_pcm)
-    llm = EnglishGeminiLive(
+    return EnglishGeminiLive(
         api_key=api_key,
         key_index=key_index,
         settings=settings,
-        inference_on_context_initialization=not suppress_init_reply,
+        inference_on_context_initialization=speak_first,
     )
+
+
+async def open_early():
+    """Someone just called Cynobot: start connecting to Gemini while the page sets up its voice link."""
+    from cyno import voice_mode
+
+    try:
+        if early.waiting() or _active_llm is not None:
+            return
+        picked = keys.pick_key()
+        if picked is None or voice_mode.resolve_session_mode(gemini_available=True)[0] == "hybrid":
+            return
+        key_index, api_key = picked
+        prompt = _facts_prompt() + assistant.today()
+        llm = _make_llm(api_key, key_index, prompt, wake.load_settings(), speak_first=False)
+        config = await llm.planned_config()
+        line = early.EarlyLine(key_index, api_key, prompt, early.same(config))
+        line.task = asyncio.create_task(line.hold(llm._client, llm._settings.model, config))
+        early.put(line)
+    except Exception as e:
+        logger.info(f"Could not open the Gemini line early: {type(e).__name__}: {e}")
+
+
+def _build_online(transport, observer: DisplayObserver, bus: StateBus, api_key: str, key_index: int, recorded_greeting: bool, handoff_pcm: bytes, wake_cfg: dict, hold_early: bool = True, line: early.EarlyLine | None = None):
+    prompt = line.prompt if line else _facts_prompt() + assistant.today()
+    llm = _make_llm(api_key, key_index, prompt, wake_cfg, speak_first=not (recorded_greeting or handoff_pcm))
+    llm.early_line = line
 
     gate = CrowdGateProcessor(llm, observer, bus, handoff_pcm=handoff_pcm, hold_early=hold_early)
     context = LLMContext()
@@ -931,14 +1026,18 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
     global _active_worker, _active_llm
     from cyno import voice_mode
 
-    picked = keys.pick_key()
-    online = await is_online() if picked is not None else False
+    line = early.take()
+    picked = (line.key_index, line.api_key) if line else keys.pick_key()
+    # A line that is open or opening is already finding out whether Gemini can be reached.
+    online = bool(line and line.session) or (await is_online() if picked is not None else False)
     chosen_mode, mode_reason = voice_mode.resolve_session_mode(gemini_available=bool(picked and online))
 
     if chosen_mode == "hybrid":
         from cyno.hybrid_pipeline import run_hybrid_voice_session
 
         logger.info(f"Routing voice session -> HYBRID ({mode_reason})")
+        if line:
+            line.release()
         await run_hybrid_voice_session(connection, bus)
         return
 
@@ -947,6 +1046,8 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         return
 
     if not online:
+        if line:
+            line.release()
         await _refuse_session(connection, bus, "no_internet")
         return
 
@@ -990,6 +1091,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
         handoff_pcm=handoff_pcm,
         wake_cfg=wake_cfg,
         hold_early=not starting_wc,
+        line=line,
     )
 
     worker = PipelineWorker(
@@ -1036,7 +1138,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
             await worker.queue_frames([LLMRunFrame()])
             return
 
-        await bus.update(voice_status="LIVE", expression="GREET", flow_step="GREET", card=None, user_text="")
+        await bus.update(voice_status="LIVE", expression="GREET", flow_step="GREET", card=None, user_text="", last_spoken_text="")
         if recorded:
             text, pcm = recorded
             context.add_message({"role": "assistant", "content": text})
@@ -1089,5 +1191,7 @@ async def run_voice_session(connection: SmallWebRTCConnection, bus: StateBus):
             wordchain=wordchain_session.snapshot(),
         )
         stats.session_end()
+        if line:
+            line.release()
         gc.collect()
         logger.info("Voice session ended")

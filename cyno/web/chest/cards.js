@@ -3,7 +3,7 @@
    Everything is plain text until it is put on the page, so a fact can never inject markup. */
 (function () {
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const media = (name) => '/media/' + encodeURIComponent(name);
+  const media = (name) => '/media/' + name.split('/').map(encodeURIComponent).join('/');
   const ICON = (window.CynoParticles && CynoParticles.iconPaths) || {};
 
   function picture(cls, name, alt) {
@@ -62,7 +62,31 @@
     return box;
   }
 
-  function draw(card, data, { close, online }) {
+  /* A floor plan with the way drawn on it: from where Cynobot stands to the room. */
+  const SVG = 'http://www.w3.org/2000/svg';
+  function floorPlan({ image, way }, name) {
+    const box = el('div', 'c-plan'), sheet = el('div', 'c-sheet'), img = el('img');
+    img.alt = `Floor plan showing the way to ${name}`;
+    img.onerror = () => box.remove();
+    img.onload = () => {
+      const w = img.naturalWidth, h = img.naturalHeight, size = Math.max(w, h) / 100;
+      const pts = (way || []).map(([x, y]) => [x * w, y * h]);
+      if (!pts.length) return;
+      const s = document.createElementNS(SVG, 'svg'), [ex, ey] = pts[pts.length - 1];
+      s.setAttribute('viewBox', `0 0 ${w} ${h}`); s.setAttribute('aria-hidden', 'true');
+      const line = pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ');
+      s.innerHTML = (pts.length > 1 ? `<polyline class="under" points="${line}" stroke-width="${size * 2.6}"/><polyline class="way" points="${line}" stroke-width="${size * 1.5}" pathLength="100"/>
+          <circle class="here" cx="${pts[0][0]}" cy="${pts[0][1]}" r="${size * 2}" stroke-width="${size * 0.8}"/>` : '')
+        + `<g transform="translate(${ex} ${ey}) scale(${size * 0.42})"><path class="pin" d="M0 0s-9-8.500-9-15.500a9 9 0 0 1 18 0C9-8.500 0 0 0 0z"/><circle cx="0" cy="-15.500" r="3.400" fill="#fff"/></g>`;
+      sheet.append(s);
+    };
+    img.src = media(image);
+    sheet.append(img); box.append(sheet);
+    if ((way || []).length > 1) box.append(el('p', 'c-key', 'The circle is where you are now'));
+    return box;
+  }
+
+  function draw(card, data, { close, online, open }) {
     const v = data.view || { text: data.body };
     card.replaceChildren(el('div', 'c-glass'));
     card.style.removeProperty('--k');
@@ -73,6 +97,7 @@
     closable(card, close);
 
     if (v.places) { card.append(places(v.places, online)); return; }
+    if (v.plan) card.append(floorPlan(v.plan, data.title));
     if (v.image) {
       const box = el('div', `c-photo ${v.fit || ''}`);
       box.append(picture('', v.image));
@@ -85,9 +110,36 @@
     }
     if (v.sign) {
       const s = el('div', 'c-sign'), words = el('div');
-      words.append(el('p', 'c-floor', v.sign.where), el('p', 'c-building', v.sign.building));
-      s.append(el('b', '', v.sign.floor), words);
+      words.append(el('p', 'c-floor', v.sign.where));
+      if (v.sign.building) words.append(el('p', 'c-building', v.sign.building));
+      if (v.sign.floor) s.append(el('b', '', v.sign.floor));
+      s.append(words);
       main.append(s);
+    }
+    if (v.steps) {
+      const ol = el('ol', 'c-steps');
+      v.steps.forEach((t) => ol.append(el('li', '', t)));
+      main.append(ol);
+    }
+    if (v.events) {
+      const ul = el('ul', 'c-events');
+      v.events.forEach((e) => {
+        const li = el('li');
+        li.append(el('b', '', e.title), el('span', '', e.place ? `${e.when}, ${e.place}` : e.when));
+        if (e.on) li.append(el('i', '', 'On now'));
+        ul.append(li);
+      });
+      main.append(ul);
+    }
+    if (v.rooms) {
+      const box = el('div', 'c-rooms');
+      v.rooms.forEach((r) => {
+        const b = el('button'); b.type = 'button';
+        b.append(el('b', '', r.name)); if (r.where) b.append(el('span', '', r.where));
+        b.onclick = () => open && open(r.id);
+        box.append(b);
+      });
+      main.append(box);
     }
     if (v.text) main.append(el('p', 'c-text', v.text));
     if (v.rows) {
@@ -142,7 +194,6 @@
 
   /* The bent rim. Red and green say how far to shift the scene behind each point: nothing in the
      middle, more and more toward the edge. It has to match the card's size, so it is redrawn with it. */
-  const SVG = 'http://www.w3.org/2000/svg';
   let lensOn = false, lensSize = '';
   function useLens(on) { lensOn = on; lensSize = ''; const c = document.querySelector('.card'); if (c) lens(c); }
   function lens(card) {

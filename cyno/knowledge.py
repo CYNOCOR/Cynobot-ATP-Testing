@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from cyno import cards
+from cyno import campus, cards
 from cyno.files import save_json
 
 KB_PATH = Path(__file__).resolve().parent.parent / "data" / "knowledge.json"
@@ -40,13 +40,14 @@ def _load() -> list[dict]:
 
 
 def _entries(confirmed_only: bool) -> list[dict]:
-    entries = _load()  # cached by mtime+size so edits apply without a restart and zero disk churn
+    # Cached by mtime+size so edits apply without a restart. Events come and go with the clock.
+    entries = [*_load(), *campus.facts()]
     return [e for e in entries if e.get("verified", True)] if confirmed_only else entries
 
 
 def _card_index(confirmed_only: bool) -> tuple[list[dict], dict[str, set[str]], dict[str, int]]:
     entries = _entries(confirmed_only)
-    key = (_kb_cache_sig, confirmed_only)
+    key = (_kb_cache_sig, confirmed_only, hash(tuple(e["answer"] for e in entries if "view" in e)))
     cached = _kb_index_cache.get(key)
     if cached is not None:
         return cached
@@ -58,6 +59,8 @@ def _card_index(confirmed_only: bool) -> tuple[list[dict], dict[str, set[str]], 
         for t in toks:
             df[t] = df.get(t, 0) + 1
     result = (entries, tok_map, df)
+    if len(_kb_index_cache) > 8:
+        _kb_index_cache.clear()
     _kb_index_cache[key] = result
     return result
 
@@ -224,6 +227,8 @@ def _visual_note(entry: dict) -> str:
     """Tell the model what the chest shows with this fact, so it can say so instead of 'ask the front desk'."""
     parts = []
     view = cards.view(entry)
+    if view.get("plan"):
+        return "a floor plan with the way drawn on it"
     if view.get("places"):
         names = ", ".join(p["name"] for p in view["places"])
         return f"a live Google map with buttons for {names}, and a QR code that opens directions in Google Maps"

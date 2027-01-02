@@ -21,6 +21,7 @@ import asyncio
 import gc
 import json
 import os
+import platform
 import re
 import threading
 import time
@@ -39,6 +40,7 @@ SETTINGS_PATH = DATA / "wake.json"
 SAMPLE_RATE = 16000
 BYTES_PER_SEC = SAMPLE_RATE * 2  # 16-bit mono PCM
 RING_SECS = 3.2
+LISTEN_FRAMES = 1000  # the recogniser looks at 10 s: the sound, then silence. Shorter makes it mishear.
 VAD_CHUNK_BYTES = 512 * 2  # Silero VAD requires 512 samples (32 ms) at 16 kHz
 
 INITIAL_PROMPT = "Hey Cynox, Cynox, Sainox, Hey Cynobot, Cynobot, Sainobot, Cynocor."
@@ -167,7 +169,7 @@ _CYNOBOT_RE = re.compile(
     _GREET
     + r"\b(?:cyno|saino|sino|sinno|signo|syno|sygno|cino|cyano|seno|zyno|psycho"
     + r"|sigh\s*no|sai\s*no|sign\s*o|sign\s*a|si\s*no|cy\s*no|say\s*no)"
-    + r"[\s-]?(?:bot|bots|bat|bought|boat|pot|box|board)\b",
+    + r"[\s-]?(?:bot|bots|botch|bat|bought|boat|pot|box|board)\b",
     re.IGNORECASE,
 )
 
@@ -197,6 +199,34 @@ def match_wake_phrase(text: str) -> WakeMatch | None:
     return None
 
 
+# With the hint below, the listener sometimes turns ordinary words into the wake word ("sign the box",
+# "signal box"). These signs mean "listen again without the hint": nobody said hey, it is in the middle
+# of a sentence, or the same word is repeated. A plain "Hey Cynox, ..." has none and is never delayed.
+_OPENING = re.compile(r"(?:^|[.?!,]\s*)(?:(?:oh|so|um|uh|and|well|excuse me|please|hey|hi|ok(?:ay)?|yo|hello)[,\s]+)*$", re.I)
+_GREETED = re.compile(r"(?:hey|hi|ok(?:ay)?|yo|hello)\b", re.I)
+_ORDINARY = re.compile(
+    r"\bsign(?:s|ed|ing)?\s+(?:the|a|an|this|that|these|it|in|out|here|my|your|for|on|at)\b"
+    r"|\b(?:signal|signals|signature|simon|science|silence|since|cyan|assign|design|cinema|singing)\b"
+    r"|\b(?:say|says|said)\s+no\s+to\b",
+    re.I,
+)
+
+
+def doubtful(text: str) -> bool:
+    """Is this wake word match worth checking before acting on it?"""
+    norm = " ".join(text.split())
+    found = [m for r in (_CYNOBOT_RE, _CYNOX_RE) for m in r.finditer(norm)]
+    if not found:
+        return False
+    first = min(found, key=lambda m: m.start())
+    return len(found) > 1 or not _GREETED.match(first.group(0)) or not _OPENING.search(norm[: first.start()])
+
+
+def ordinary_words(text: str) -> bool:
+    """Heard without the hint: was it everyday speech that only sounds like the wake word?"""
+    return bool(_ORDINARY.search(" ".join(text.split())))
+
+
 # ---- Model preload & cache (tiny.en + Silero VAD) ------------------------------------
 
 _lock = threading.Lock()
@@ -221,6 +251,13 @@ def ready_error() -> str | None:
     return _ready_error
 
 
+def _whisper_threads() -> int:
+    try:
+        return max(1, min(8, int(os.environ["WAKE_THREADS"])))
+    except (KeyError, ValueError):
+        return 1 if platform.machine() in ("arm64", "aarch64") else 2
+
+
 def get_whisper():
     global _whisper_model
     with _lock:
@@ -228,10 +265,13 @@ def get_whisper():
             from faster_whisper import WhisperModel
 
             name = wake_model_name()
-            # Cap CPU threads so Whisper doesn't spike all cores or thermal-throttle Windows laptops.
-            threads = min(4, max(2, (os.cpu_count() or 4) // 2))
-            logger.info(f"Loading wake-word listener model ({name}, CPU int8, {threads} threads)…")
-            _whisper_model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=threads, num_workers=1)
+            # This model is so small that more threads mostly wait for each other: on an M-series Mac one
+            # thread answers as fast as four and uses a third of the processor time.
+            threads = _whisper_threads()
+            # Apple's chips are quicker with full numbers (by 45%, measured); Intel ones with small whole numbers.
+            kind = os.getenv("WAKE_COMPUTE") or ("float32" if platform.system() == "Darwin" and threads == 1 else "int8")
+            logger.info(f"Loading wake-word listener model ({name}, {kind}, {threads} threads)…")
+            _whisper_model = WhisperModel(name, device="cpu", compute_type=kind, cpu_threads=threads, num_workers=1)
             # Warm up once so the first real utterance is fast.
             list(_whisper_model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en", beam_size=1)[0])
         return _whisper_model
@@ -392,7 +432,63 @@ def clear_handoff():
         _pending_handoff = None
 
 
+# ---- Lobby recordings, to tune the wake word with real voices ----
+# Off unless staff start it in Cyno Control; stops by itself. Short clips, on this robot only.
+
+CLIPS_DIR = DATA / "wake_clips"
+CLIPS_MAX = 200
+CLIPS_KEEP_DAYS = 14
+_record_until = 0.0
+
+
+def record_clips(minutes: float) -> float:
+    """Start (or with 0, stop) saving what the listener checks. Returns when it ends."""
+    global _record_until
+    _record_until = time.time() + max(0.0, min(60.0, float(minutes))) * 60
+    clean_clips()
+    return _record_until
+
+
+def recording_until() -> float | None:
+    return _record_until if time.time() < _record_until else None
+
+
+def clips() -> list[Path]:
+    """Oldest first."""
+    return sorted(CLIPS_DIR.glob("*.wav"), key=lambda p: p.stem.split("_")[-1]) if CLIPS_DIR.is_dir() else []
+
+
+def clean_clips() -> None:
+    oldest = time.time() - CLIPS_KEEP_DAYS * 86400
+    for p in clips():
+        if p.stat().st_mtime < oldest:
+            p.unlink(missing_ok=True)
+
+
+def _save_clip(pcm: bytes, woke: bool) -> None:
+    import wave
+
+    if recording_until() is None or len(clips()) >= CLIPS_MAX:
+        return
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    CLIPS_DIR.chmod(0o700)
+    with wave.open(str(CLIPS_DIR / f"{'yes' if woke else 'no'}_{int(time.time() * 10)}.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(pcm)
+
+
 # ---- Standby stream listener ---------------------------------------------------------
+
+
+@dataclass
+class Heard:
+    text: str
+    tokens: list[int]
+    encoded: object  # the recogniser's view of the sound, used again to find when each word was said
+    frames: int
+    tokenizer: object
 
 
 class WakeListener:
@@ -410,6 +506,7 @@ class WakeListener:
         self._speech_started_at = 0.0
         self._last_speech_at = 0.0
         self._last_check_at = 0.0
+        self._look_secs = 0.0  # how long the last look took
         self._checking = False
         self._triggered = False
         self._handoff: WakeHandoff | None = None
@@ -507,19 +604,32 @@ class WakeListener:
             self._speech_active
             and not self._checking
             and (now - self._speech_started_at) >= 0.45
-            and (now - self._last_check_at) >= 0.40
+            and (now - self._last_check_at) >= self._pause(now)
         ):
             return await self._check_window(now)
         return None
+
+    def _pause(self, now: float) -> float:
+        """How long to wait between looks. A wake word early in someone's speech is caught at once. In long
+        chatter, look less often, and never spend more than about half the time listening on a slow
+        computer. Each look covers the last 2.6 s, so nothing is skipped."""
+        if now - self._speech_started_at < 2.5:
+            return max(0.40, self._look_secs)
+        return min(2.0, max(0.80, self._look_secs * 2))
 
     async def _check_window(self, now: float) -> dict | None:
         self._checking = True
         self._last_check_at = now
         pcm = self._snapshot_ring(max_secs=2.6)
+        ended = not self._speech_active
         try:
+            began = time.monotonic()
             result = await asyncio.to_thread(self._transcribe_and_match, pcm)
+            self._look_secs = time.monotonic() - began
         finally:
             self._checking = False
+        if recording_until() and (result or ended):
+            await asyncio.to_thread(_save_clip, pcm, bool(result))
         if not result:
             return None
 
@@ -539,34 +649,48 @@ class WakeListener:
             "ts": int(time.time() * 1000),
         }
 
+    @staticmethod
+    def _listen(audio: np.ndarray, hint: bool = True) -> "Heard":
+        """What the small recogniser hears in up to 3 s of sound.
+
+        Called directly rather than through transcribe(), which stretches every sound to 30 s and, on
+        noise, tries again up to six times. This does one pass over 10 s, for a fifth of the work.
+        """
+        from faster_whisper.tokenizer import Tokenizer
+
+        whisper = get_whisper()
+        tok = Tokenizer(whisper.hf_tokenizer, False)
+        sound = whisper.feature_extractor(audio, padding=0)
+        frames = sound.shape[1]
+        sound = np.pad(sound, ((0, 0), (0, max(0, LISTEN_FRAMES - frames))))[:, :LISTEN_FRAMES].astype(np.float32)
+        encoded = whisper.encode(sound)
+        prompt = whisper.get_prompt(tok, tok.encode(" " + INITIAL_PROMPT) if hint else [], without_timestamps=True)
+        out = whisper.model.generate(encoded, [prompt], beam_size=1, max_length=len(prompt) + 32)[0].sequences_ids[0]
+        return Heard(tok.decode(out).strip(), [t for t in out if t < tok.eot], encoded, frames, tok)
+
     def _transcribe_and_match(self, pcm: bytes) -> tuple[WakeMatch, bytes] | None:
         if len(pcm) < BYTES_PER_SEC * 0.3:
             return None
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        model = get_whisper()
-        segments, _ = model.transcribe(
-            audio,
-            language="en",
-            beam_size=1,
-            initial_prompt=INITIAL_PROMPT,
-            condition_on_previous_text=False,
-            word_timestamps=True,
-            vad_filter=False,
-        )
-        seg_list = list(segments)
-        full_text = " ".join(s.text.strip() for s in seg_list if s.text.strip()).strip()
+        heard = self._listen(audio)
+        full_text = heard.text
         if not full_text:
             return None
         logger.debug(f"Wake standby heard: {full_text!r}")
         match = match_wake_phrase(full_text)
         if not match:
             return None
+        if doubtful(full_text):
+            plain = self._listen(audio, hint=False).text
+            if ordinary_words(plain):
+                logger.debug(f"Not the wake word after all: {plain!r}")
+                return None
 
         # Find the audio slice starting right after the wake phrase so trailing question words
         # ("Hey Cynox, where is the library?") are handed straight to Gemini Live intact.
         post_pcm = b""
         if match.trailing:
-            cut_sec = self._wake_end_seconds(seg_list, match)
+            cut_sec = self._wake_end_seconds(heard)
             if cut_sec is not None:
                 # Keep 120 ms of safety margin before the trailing words so the first consonant isn't clipped.
                 byte_off = max(0, int((cut_sec - 0.12) * BYTES_PER_SEC))
@@ -578,19 +702,12 @@ class WakeListener:
         return match, post_pcm
 
     @staticmethod
-    def _wake_end_seconds(segments, match: WakeMatch) -> float | None:
-        """Locate the end timestamp (s) of the matched wake phrase inside Whisper word timestamps."""
-        words = []
-        for s in segments:
-            for w in getattr(s, "words", None) or []:
-                if w.word and w.word.strip():
-                    words.append(w)
-        if not words:
-            return None
-        # Walk words cumulatively until the wake regex matches; that word's .end is where the wake phrase finished.
+    def _wake_end_seconds(heard: "Heard") -> float | None:
+        """Where in the sound (s) the wake phrase ends."""
+        words = get_whisper().find_alignment(heard.tokenizer, [heard.tokens], heard.encoded, heard.frames)[0]
         built = ""
-        for w in words:
-            built = f"{built} {w.word.strip()}".strip()
+        for w in words:  # add words until the wake word is complete: that word's end is the place
+            built = f"{built} {w['word'].strip()}".strip()
             if match_wake_phrase(built):
-                return float(w.end)
+                return float(w["end"])
         return None

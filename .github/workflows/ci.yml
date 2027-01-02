@@ -24,7 +24,7 @@ jobs:
       - name: Compile Python modules
         run: |
           .venv/bin/python -m py_compile \
-            cyno/assistant.py cyno/bus.py cyno/cards.py cyno/files.py cyno/supervise.py cyno/devices.py cyno/display.py \
+            cyno/assistant.py cyno/bus.py cyno/campus.py cyno/cards.py cyno/early.py cyno/questions.py cyno/files.py cyno/supervise.py cyno/devices.py cyno/display.py \
             cyno/games.py cyno/greeting.py cyno/keys.py cyno/kiosk.py \
             cyno/knowledge.py cyno/server.py cyno/setup_env.py cyno/stats.py cyno/sync.py \
             cyno/voice.py cyno/wake.py cyno/window.py cyno/wordchain.py \
@@ -112,6 +112,8 @@ jobs:
           PYTHONPATH=. .venv/bin/python tests/test_hybrid_brain.py
           PYTHONPATH=. .venv/bin/python tests/test_recovery.py
           PYTHONPATH=. .venv/bin/python tests/test_screens.py
+          PYTHONPATH=. .venv/bin/python tests/test_early.py
+          PYTHONPATH=. .venv/bin/python tests/test_campus.py
           python3 - << 'EOF'
           import os, re, subprocess, tempfile
           for path in ("cyno/web/chest/index.html", "cyno/control/ui.html"):

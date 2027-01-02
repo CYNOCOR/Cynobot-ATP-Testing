@@ -6,6 +6,7 @@ A native window (pywebview: WebKit on macOS, Edge WebView2 on Windows) showing u
 The methods of `Api` are callable from the page as window.pywebview.api.<name>().
 """
 
+import base64
 import json
 import os
 import platform
@@ -144,6 +145,7 @@ class Api:
         self._gemini_ok: bool | None = None
         self._lock = threading.Lock()
         self._stopping = False  # we asked the server to stop, so its exit is not a failure
+        self._tuning: str | None = None  # result of the last wake word check
         self._failure: dict | None = None  # why the server last stopped by itself
         self._http = httpx.Client(timeout=1.5)  # persistent keep-alive pool (avoids socket churn on Windows)
         psutil.cpu_percent(None)  # prime the CPU meter
@@ -645,6 +647,134 @@ class Api:
         knowledge.delete(entry_id)
         sync.mark_local_dirty(kb=True)
         self._notify("/api/sync/poke")
+        return {"ok": True}
+
+    # ---------- questions Cyno could not answer ----------
+
+    def get_questions(self):
+        from cyno import questions
+
+        return {"questions": questions.waiting()}
+
+    def remove_question(self, question_id: int):
+        from cyno import questions
+
+        questions.remove(question_id)
+        return {"ok": True}
+
+    def get_daily(self):
+        from cyno import stats
+
+        return {"days": stats.daily(14)}
+
+    # ---------- events and rooms ----------
+
+    def get_campus(self):
+        from cyno import campus
+
+        return {"events": [{**e, "when": campus.when(e)} for e in campus.events()], "rooms": campus.rooms(), "plans": campus.plans()}
+
+    def _campus_change(self, change):
+        try:
+            saved = change()
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        self._notify("/api/campus/reload")
+        return {"ok": True, "saved": saved}
+
+    def save_event(self, event: dict):
+        from cyno import campus
+
+        return self._campus_change(lambda: campus.save_event(event))
+
+    def delete_event(self, event_id: str):
+        from cyno import campus
+
+        return self._campus_change(lambda: campus.delete_event(event_id))
+
+    def save_room(self, room: dict):
+        from cyno import campus
+
+        return self._campus_change(lambda: campus.save_room(room))
+
+    def delete_room(self, room_id: str):
+        from cyno import campus
+
+        return self._campus_change(lambda: campus.delete_room(room_id))
+
+    def add_plan(self):
+        """Pick a floor plan picture."""
+        from cyno import campus
+
+        picked = webview.windows and webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=("Images (*.png;*.jpg;*.jpeg;*.webp)",))
+        if not picked:
+            return {"ok": False}
+        try:
+            return {"ok": True, "name": campus.add_plan(Path(picked[0])), "plans": campus.plans()}
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+
+    def plan_picture(self, name: str):
+        """The plan as data, because this window is not served by Cyno and can't open the file itself."""
+        from cyno import campus
+
+        path = campus.PLANS_DIR / Path(name).name
+        return {"src": "data:image/webp;base64," + base64.b64encode(path.read_bytes()).decode()} if path.is_file() else {"src": ""}
+
+    # ---------- lobby recordings for the wake word ----------
+
+    def get_clips(self):
+        from cyno import wake
+
+        state = self._get(f"{self._base()}/api/state") or {}
+        return {"clips": [{"name": p.name, "wake": p.name.startswith("yes")} for p in reversed(wake.clips())], "until": state.get("wake_recording"), "result": self._tuning}
+
+    def record_clips(self, minutes: int):
+        from cyno import kiosk
+
+        r = self._notify("/api/wake/record", {"token": kiosk.read_token(), "minutes": minutes})
+        return {"ok": True} if r is not None and r.status_code == 200 else {"ok": False, "error": "Start Cyno first."}
+
+    def play_clip(self, name: str):
+        from cyno import wake
+
+        path = wake.CLIPS_DIR / Path(name).name
+        return {"src": "data:audio/wav;base64," + base64.b64encode(path.read_bytes()).decode()} if path.is_file() else {"src": ""}
+
+    def label_clip(self, name: str, is_wake: bool):
+        from cyno import wake
+
+        path = wake.CLIPS_DIR / Path(name).name
+        if path.is_file():
+            path.rename(path.with_name(f"{'yes' if is_wake else 'no'}_{path.name.split('_', 1)[-1]}"))
+        return {"ok": True}
+
+    def delete_clips(self):
+        from cyno import wake
+
+        for p in wake.clips():
+            p.unlink(missing_ok=True)
+        self._tuning = None
+        return {"ok": True}
+
+    def tune_wake(self):
+        """Try the recordings against several microphone settings, in the background."""
+        from cyno import wake
+
+        if not wake.clips():
+            return {"ok": False, "error": "Record some clips first."}
+        if self._tuning == "running":
+            return {"ok": True}
+        self._tuning = "running"
+
+        def run():
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tools" / "wake_check.py"), str(wake.CLIPS_DIR), "--tune"], capture_output=True, text=True, timeout=1800, env=_child_env(), cwd=ROOT)
+                self._tuning = "\n".join(x for x in r.stdout.splitlines() if not x.startswith("  ")) or "The check did not finish."
+            except (OSError, subprocess.TimeoutExpired):
+                self._tuning = "The check did not finish."
+
+        threading.Thread(target=run, daemon=True).start()
         return {"ok": True}
 
     # ---------- hybrid voice engine toggle & learned memory review ----------

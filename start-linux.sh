@@ -7,19 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${PORT:-7860}"
 
-# Debian 13 / Linux CPU & RAM optimizations (ideal for i7 9th Gen 6c/12t, 16 GB RAM):
-# - MALLOC_ARENA_MAX=2 prevents glibc multi-thread arena RAM bloat (saves ~200-500 MB)
-# - Cap native thread pools to 4 so Whisper/ONNX never starve PyQt6 displays or hyperthreads
-PHYS_CORES="$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l || nproc || echo 4)"
-CAP_THREADS=$(( PHYS_CORES > 4 ? 4 : (PHYS_CORES < 2 ? 2 : PHYS_CORES) ))
-export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-export OMP_NUM_THREADS="${OMP_NUM_THREADS:-$CAP_THREADS}"
-export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-$CAP_THREADS}"
-export MKL_NUM_THREADS="${MKL_NUM_THREADS:-$CAP_THREADS}"
-export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-$CAP_THREADS}"
-export ORT_NUM_THREADS="${ORT_NUM_THREADS:-$CAP_THREADS}"
-export CT2_VERBOSE="${CT2_VERBOSE:-0}"
-export PYTHONUNBUFFERED=1
+# Thread and memory settings for a light footprint are in cyno/supervise.py, the same for Mac and Linux.
 
 [ -x .venv/bin/python ] || { echo "Run 'bash setup-linux.sh' first."; exit 1; }
 

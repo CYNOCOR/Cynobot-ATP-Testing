@@ -15,6 +15,7 @@
     body {
       --accent: var(--cy-accent); --accent-rgb: var(--cy-accent-rgb);
       --panel-rgb: var(--cy-panel-rgb);
+      --clear: linear-gradient(rgba(var(--cy-accent-rgb), 0.08), rgba(var(--cy-accent-rgb), 0.08)), rgba(var(--cy-panel-rgb), 0.72);
       --glass: rgba(var(--cy-accent-rgb), 0.06); --glass-edge: rgba(var(--cy-accent-rgb), 0.22);
       --text: var(--cy-text); --muted: rgba(var(--cy-text-rgb), 0.58);
       --bg: var(--cy-bg2);  /* dark halo behind text */
@@ -49,14 +50,15 @@
     .brand { font-size: 13px; font-weight: 600; letter-spacing: 0.34em; color: var(--muted); }
     .pills { display: flex; gap: 8px; align-items: center; }
     .pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 13px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--muted);
-      background: var(--glass); border: 1px solid var(--glass-edge); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+      background: var(--clear); border: 1px solid var(--glass-edge); }
     .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); }
     .pill.live .dot { background: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9); }
     .pill.connecting .dot { background: #ffcc4d; }
     .pill.standby .dot { background: var(--accent); opacity: 0.7; animation: wake-pulse 2.2s ease-in-out infinite; }
+    #recording .dot { background: #ff5a4d; }
     .pill.net-online .dot { background: #34d399; box-shadow: 0 0 10px rgba(52, 211, 153, 0.9); }
     .pill.net-offline .dot { background: #ff3b30; box-shadow: 0 0 10px rgba(255, 59, 48, 0.9); }
-    @keyframes wake-pulse { 50% { opacity: 1; box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9); } }
+    @keyframes wake-pulse { 50% { opacity: 0.35; } }
 
     /* The particles own the upper part of the screen; words and controls sit below. */
     .space { flex: 1; min-height: 0; }
@@ -90,15 +92,17 @@
     body .k-hold b { font-weight: 300; font-size: 20px; }
     @keyframes g-fade { from { opacity: 0; } }
 
-    .glass { appearance: none; font: inherit; color: var(--text); cursor: pointer; background: var(--glass); border: 1px solid var(--glass-edge);
-      backdrop-filter: blur(24px) saturate(140%); -webkit-backdrop-filter: blur(24px) saturate(140%);
+    /* A tint, not a live blur: blurring the moving scene behind every button costs more than the scene itself. */
+    .glass { appearance: none; font: inherit; color: var(--text); cursor: pointer; background: var(--clear); border: 1px solid var(--glass-edge);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); transition: transform 0.25s var(--spring), background 0.25s, border-color 0.25s; }
     .glass:active { transform: scale(0.96); background: rgba(255, 255, 255, 0.12); }
     .talk-btn { display: inline-flex; align-items: center; gap: 12px; height: 68px; padding: 0 38px; border-radius: 999px; font-size: 21px; font-weight: 500;
-      border: 1.5px solid rgba(var(--accent-rgb), 0.85);  /* the face's neon ring, toned down */
-      box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.45), 0 0 46px rgba(var(--accent-rgb), 0.16), inset 0 0 18px rgba(var(--accent-rgb), 0.16);
-      animation: invite 3.4s var(--ease) infinite; }
-    @keyframes invite { 50% { box-shadow: 0 0 26px rgba(var(--accent-rgb), 0.6), 0 0 64px rgba(var(--accent-rgb), 0.26), inset 0 0 22px rgba(var(--accent-rgb), 0.22); } }
+      position: relative; border: 1.5px solid rgba(var(--accent-rgb), 0.85);  /* the face's neon ring, toned down */
+      box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.45), 0 0 46px rgba(var(--accent-rgb), 0.16), inset 0 0 18px rgba(var(--accent-rgb), 0.16); }
+    /* The pulse: a second, brighter ring fades in and out. Fading is free; redrawing a shadow is not. */
+    .talk-btn::after { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; pointer-events: none; opacity: 0; will-change: opacity; animation: invite 3.4s var(--ease) infinite;
+      box-shadow: 0 0 26px rgba(var(--accent-rgb), 0.5), 0 0 64px rgba(var(--accent-rgb), 0.26); }
+    @keyframes invite { 50% { opacity: 1; } }
     .talk-btn svg { width: 22px; height: 22px; }
     .chips { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
     .chip { display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px; border-radius: 999px; font-size: 16px; font-weight: 400; color: var(--text); }
@@ -117,7 +121,7 @@
     body.thinking .talk .line { opacity: 0.4; }
     .you { min-height: 38px; display: flex; align-items: center; justify-content: center; }
     .you span { display: inline-block; max-width: min(760px, 86vw); padding: 8px 18px; border-radius: 999px; font-size: 15px; color: var(--muted);
-      background: var(--glass); border: 1px solid var(--glass-edge); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      background: var(--clear); border: 1px solid var(--glass-edge);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: rise-in 0.45s var(--spring) both; }
     /* A tapped card on the home screen takes the greeting's place; the buttons stay. */
     body.tapped .home .line, body.tapped .home .sub { display: none; }
@@ -138,7 +142,7 @@
     /* The old answer steps aside while the next one is on its way; the question stays. */
     body.thinking .talk .line { display: none; }
     body.thinking .you span { font-size: clamp(20px, 2.3vw, 30px); color: var(--text); white-space: normal; border-radius: 26px; }
-    body.no-brain .talk-btn { opacity: 0.4; pointer-events: none; animation: none; }
+    body.no-brain .talk-btn { opacity: 0.4; pointer-events: none; }
     #btnEnd { color: var(--text); }
 
     /* On the robot the screen is tall and people stand back from it: bigger words and buttons. */
@@ -168,7 +172,7 @@
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
   </style>
-  <link rel="stylesheet" href="cards.css?v=1" />
+  <link rel="stylesheet" href="cards.css?v=2" />
   <link rel="stylesheet" href="games2.css?v=7" />
   <link rel="stylesheet" href="play.css?v=1" />
   <link rel="stylesheet" href="run3d/run3d.css?v=1" />
@@ -182,6 +186,7 @@
     <header class="topbar">
       <span class="brand">CYNOBOT</span>
       <span class="pills">
+        <span class="pill hidden" id="recording"><span class="dot"></span>Recording short clips to hear better</span>
         <span class="pill hidden" id="mode"></span>
         <span class="pill" id="status"><span class="dot"></span><span id="statusLabel">Ready</span></span>
         <span class="pill" id="netStatus" title="Internet connection"><span class="dot"></span><span id="netLabel">Checking…</span></span>
@@ -221,10 +226,10 @@
   <audio id="botAudio" autoplay></audio>
   <div class="games hidden" id="games"></div>
 
-  <script src="particles.js?v=17"></script>
-  <script src="brain.js?v=5"></script>
+  <script src="particles.js?v=18"></script>
+  <script src="brain.js?v=6"></script>
   <script src="devices.js?v=1"></script>
-  <script src="cards.js?v=1"></script>
+  <script src="cards.js?v=2"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     // The particle scene. Without 3D (no WebGL, or the graphics driver gave up) the page
@@ -329,12 +334,16 @@
       pin: '<path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.3"/>',
       cap: '<path d="M2.5 9.5 12 5l9.5 4.5L12 14 2.5 9.5z"/><path d="M6.5 11.7V16c1.6 1.3 3.4 2 5.5 2s3.9-.7 5.5-2v-4.3"/>',
       mail: '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7.5 8 6 8-6"/>',
+      day: '<rect x="3.500" y="5" width="17" height="15" rx="3"/><path d="M3.500 10h17M8 3v4M16 3v4"/>',
+      door: '<path d="M6 21V4.500A1.500 1.500 0 0 1 7.500 3h9A1.500 1.500 0 0 1 18 4.500V21M3.500 21h17M14 12h.01"/>',
       play: '<rect x="3" y="7" width="18" height="11" rx="5.5"/><path d="M8 11v3M6.5 12.5h3M15.5 11.7h.01M17.5 13.3h.01"/>',
     };
     const SHORTCUTS = [
       { label: 'Find us', icon: 'pin', fact: 'campuses' },
       { label: 'Courses', icon: 'cap', fact: 'undergraduate' },
       { label: 'Apply', icon: 'mail', fact: 'admission_process' },
+      { label: 'Today', icon: 'day', campus: 'today' },
+      { label: 'Rooms', icon: 'door', campus: 'rooms' },
       { label: 'Games', icon: 'play', games: true },
     ];
     const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
@@ -342,12 +351,29 @@
     $('chips').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', async () => {
       const s = SHORTCUTS[Number(b.dataset.i)];
       if (s.games) return $('btnGames').click();
+      if (s.campus) { await loadCampus(); return showCard(campusCard(s.campus), true); }
+      openFact(s.fact);
+    }));
+    async function openFact(id) {
       try {
-        const r = await fetch('/api/card/' + encodeURIComponent(s.fact));
+        const r = await fetch('/api/card/' + encodeURIComponent(id));
         if (!r.ok) throw new Error(`card ${r.status}`);
         showCard(await r.json(), true);
       } catch (e) { toast('I can’t open that right now. Please ask a staff member.'); }
-    }));
+    }
+
+    // ---- Today's events and the rooms (Cyno Control > Campus). Their buttons show only when there are any ----
+    let campus = { today: null, rooms: [] }, campusRev;
+    const campusChip = (what) => [...$('chips').children].find((c) => SHORTCUTS[Number(c.dataset.i)].campus === what);
+    const campusCard = (what) => (what === 'today' ? campus.today
+      : campus.rooms.length ? { title: 'Find a room', icon: 'pin', body: campus.rooms.map((r) => r.name).join(', '), view: { rooms: campus.rooms } } : null);
+    async function loadCampus() {
+      try { const r = await fetch('/api/campus'); if (r.ok) campus = await r.json(); } catch (e) {}
+      campusChip('today').classList.toggle('hidden', !campus.today);
+      campusChip('rooms').classList.toggle('hidden', !campus.rooms.length);
+      placeCard();
+    }
+    setInterval(() => { if (!document.hidden && state.voice_status !== 'LIVE') loadCampus(); }, 300000);  // events start and end by the clock
 
     // The Games shortcut follows the Games switch in Cyno Control.
     const gamesChip = [...$('chips').children].find((c) => SHORTCUTS[Number(c.dataset.i)].games);
@@ -378,7 +404,7 @@
       placeCard();
       if (!card) return;
       CynoCards.useLens(sceneSetting !== 'light' && sceneSetting !== 'off' && Boolean(stage) && stage.stats().quality >= 2);  // the bent rim costs a little drawing
-      CynoCards.draw($('card'), card, { close: fromTap ? () => showCard(null) : null, online: isOnline() });
+      CynoCards.draw($('card'), card, { close: fromTap ? () => showCard(null) : null, online: isOnline(), open: openFact });
       void wrap.offsetWidth;
       wrap.classList.add('show', 'enter');
       CynoCards.fit($('card'));
@@ -524,6 +550,8 @@
             ? 'Warming up hands-free listening — or tap to talk.'
             : 'Tap to talk, or pick a topic.';
       $('mode').classList.add('hidden');
+      $('recording').classList.toggle('hidden', !(s.wake_recording > Date.now()));
+      if (s.campus_rev !== campusRev) { campusRev = s.campus_rev; loadCampus(); }
       updateNetStatus(s.internet_online);
       CynoCards.online($('card'), isOnline());
       $('home').classList.toggle('hidden', live || wantVoice);
@@ -603,6 +631,7 @@
     }
     connectBus();
     frameStage();
+    loadCampus();
     setTimeout(CynoCards.preload, 4000);
 
     // ---- Shared microphone + instant wake chime + standby /ws/wake listener ----
@@ -789,7 +818,7 @@
         cancelVoice(); render(state);
         toast('That took too long. Please tap to try again.');
       }, CONNECT_SECS * 1000);
-      if (!opts.keepWakeDuringHandshake) stopWakeStandby(false);
+      if (!opts.keepWakeDuringHandshake) { stopWakeStandby(false); fetch('/api/calling', { method: 'POST' }).catch(() => {}); }
       try {
         const stream = await ensureMic();
         if (stale()) return;

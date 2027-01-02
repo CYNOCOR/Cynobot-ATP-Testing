@@ -37,7 +37,7 @@ _QUOTA_ERR_RE = re.compile(
     re.I,
 )
 _AUTH_ERR_RE = re.compile(
-    r"(?:401|403|api[_\s-]?key[_\s-]?invalid|invalid api key|permission[_\s-]?denied|unauthenticated)",
+    r"(?:401|403|api[_\s-]?key[_\s-]?invalid|invalid api key|api key (?:is )?(?:not valid|expired|not found)|permission[_\s-]?denied|unauthenticated)",
     re.I,
 )
 

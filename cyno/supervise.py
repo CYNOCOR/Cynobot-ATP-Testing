@@ -20,6 +20,18 @@ STEADY_SECS = 30  # ran at least this long: the next crash starts again from a s
 ON_PURPOSE = {0, -signal.SIGTERM, -signal.SIGINT, 128 + signal.SIGTERM, 128 + signal.SIGINT}
 
 
+def _light() -> dict[str, str]:
+    """Settings that keep the maths libraries from using more of the computer than they need."""
+    threads = str(min(4, max(2, (os.cpu_count() or 4) // 2)))
+    want = {name: threads for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "ORT_NUM_THREADS")}
+    want["OMP_WAIT_POLICY"] = "PASSIVE"  # a thread with nothing to do sleeps instead of spinning
+    want["PYTHONUNBUFFERED"] = "1"
+    if sys.platform.startswith("linux"):
+        want["MALLOC_ARENA_MAX"] = "2"  # several hundred MB less memory with many threads
+        want["MALLOC_TRIM_THRESHOLD_"] = "131072"  # hand freed memory back to the system
+    return {k: v for k, v in want.items() if k not in os.environ}
+
+
 def _say(text: str) -> None:
     print(f"[supervise] {text}", flush=True)
 
@@ -33,7 +45,7 @@ def _answers(port: str, timeout: float = 5.0) -> bool:
 
 
 def _run_once(port: str, stop: threading.Event, restarted: bool) -> int:
-    env = {**os.environ, "CYNO_RESTARTED": "1" if restarted else "0"}
+    env = {**os.environ, **_light(), "CYNO_RESTARTED": "1" if restarted else "0"}
     # Its own session, so Ctrl+C reaches it once (from us) and it can close the windows properly.
     proc = subprocess.Popen([sys.executable, "-m", "cyno.server"], env=env, start_new_session=True)
     healthy, missed, next_check = False, 0, time.monotonic() + CHECK_SECS
